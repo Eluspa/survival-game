@@ -1,8 +1,9 @@
 // Stato di gioco, logica, disegno della scena.
 'use strict';
 
-const SAVE_KEY = 'isola-survival-v1';
-const SAVE_VERSION = 2;
+const LEGACY_SAVE_KEY = 'isola-survival-v1';
+const SAVE_VERSION = 3;
+const slotKey = slot => `isola-slot-${slot}`;
 const PLAYER_R = 9;
 const BASE_SPEED = 110; // px/s
 const REACH = 14;       // distanza extra entro cui raccogli
@@ -19,7 +20,8 @@ const TILE_COLORS = {
 };
 
 class Game {
-  constructor(seed, saved) {
+  constructor(seed, saved, slot = 1) {
+    this.slot = slot;
     this.world = generateWorld(seed);
     const sp = this.world.spawn;
     this.player = { x: sp.x * TILE + TILE / 2, y: sp.y * TILE + TILE / 2, fx: 0, fy: 1, step: 0, moving: false };
@@ -52,7 +54,9 @@ class Game {
     this.swing = null;
     this.hurtFlash = 0;
     this.ui = { toast() {}, refresh() {} };
+    this.nearNpc = null;
     if (saved) this.applySave(saved);
+    this.initStory(saved && saved.story);
     if (!this.has('magazzino')) this.setupBase();
     if (this.hp === null || !(this.hp > 0)) this.hp = this.maxHp();
   }
@@ -123,6 +127,23 @@ class Game {
     const c = cands[0];
     return c ? { tx: c.tx, ty: c.ty, x: c.x, y: c.y } : null;
   }
+  // Barca: tessera di sabbia sulla riva, la più vicina al magazzino.
+  findBoatSpot() {
+    const mag = this.struct('magazzino') || this.player;
+    const W = this.world;
+    const taken = (tx, ty) => this.structs.concat(this.sites).some(s => Math.abs(s.tx - tx) <= 1 && Math.abs(s.ty - ty) <= 1);
+    let best = null, bd = Infinity;
+    for (let y = 2; y < MAP_H - 2; y++) for (let x = 2; x < MAP_W - 2; x++) {
+      if (W.tiles[y * MAP_W + x] !== T.SAND || W.nodeAt[y * MAP_W + x] !== -1 || taken(x, y)) continue;
+      const nb = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      const water = nb.filter(([dx, dy]) => !isWalkableTile(W.tiles[(y + dy) * MAP_W + x + dx])).length;
+      if (water < 1 || water > 2) continue;
+      const px = x * TILE + TILE / 2, py = y * TILE + TILE / 2;
+      const d = Math.hypot(px - mag.x, py - mag.y);
+      if (d < bd) { bd = d; best = { tx: x, ty: y, x: px, y: py }; }
+    }
+    return best;
+  }
   // Ogni struttura imparata e non ancora costruita ha il suo cantiere vicino al magazzino.
   ensureSites() {
     const mag = this.struct('magazzino') || this.player;
@@ -130,7 +151,7 @@ class Game {
       if (!r.out.struct || !this.learned.has(r.id)) continue;
       const t = r.out.struct;
       if (this.has(t) || this.sites.some(s => s.t === t)) continue;
-      const spot = this.findSpot(mag.x, mag.y, 10, 30);
+      const spot = t === 'barca' ? this.findBoatSpot() : this.findSpot(mag.x, mag.y, 10, 30);
       if (!spot) continue;
       this.sites.push({ t, ...spot, need: { ...r.cost } });
       this.ui.toast(`Nuovo cantiere: ${r.name}, vicino al magazzino`, 'learn');
@@ -148,7 +169,7 @@ class Game {
     }
   }
   checkLearn() {
-    const api = { got: this.got, level: s => this.level(s), has: t => this.has(t) };
+    const api = { got: this.got, level: s => this.level(s), has: t => this.has(t), day: this.story ? this.story.day : 1 };
     for (const r of RECIPES) {
       if (this.learned.has(r.id) || !r.learn(api)) continue;
       this.learned.add(r.id);
@@ -218,7 +239,8 @@ class Game {
         this.flyers.push({ item, x0: n.x, y0: n.y - 6, to: 'player', t: -k * 0.06, dur: 0.35 });
       }
     }
-    n.respawnAt = Date.now() + def.respawn * 1000;
+    const slow = n.type === 'cespuglio' && this.famine() ? FAMINE_SLOW : 1;
+    n.respawnAt = Date.now() + def.respawn * 1000 * slow;
     if (parts.length) this.floaters.push({ x: n.x, y: n.y - 18, text: parts.join('  '), t: 0 });
     this.addXp(def.skill, def.xp);
     this.checkLearn();
@@ -311,7 +333,7 @@ class Game {
       const len = Math.hypot(dx, dy);
       // dx, dy: spostamento del joystick normalizzato (lunghezza 0..1).
       if (len > 0.15) {
-        const speed = BASE_SPEED * (1 + 0.03 * (this.level('esplora') - 1)) * Math.min(1, (len - 0.15) / 0.7);
+        const speed = BASE_SPEED * (1 + 0.03 * (this.level('esplora') - 1)) * Math.min(1, (len - 0.15) / 0.7) * this.hungerMult();
         const vx = dx / len * speed * dt, vy = dy / len * speed * dt;
         const ox = p.x, oy = p.y;
         if (!this.blocked(p.x + vx, p.y)) p.x += vx;
@@ -328,7 +350,7 @@ class Game {
     }
 
     // Nemici (in pausa mentre un pannello è aperto).
-    if (!input.paused) this.updateEnemies(dt);
+    if (!input.paused) { this.updateEnemies(dt); this.updateStory(dt); }
 
     // Raccolta automatica della risorsa più vicina.
     const now = Date.now();
@@ -359,7 +381,7 @@ class Game {
       const n = this.world.nodes[best], def = NODES[n.type];
       const L = this.level(def.skill);
       const toolMult = def.tool ? 1 + 0.5 * (this.tools[def.tool] - def.tier) : 1;
-      const rate = (1 + 0.08 * (L - 1)) * toolMult / def.time;
+      const rate = (1 + 0.08 * (L - 1)) * toolMult / def.time * this.hungerMult();
       this.gather.progress += dt * rate;
       if (this.gather.progress >= 1) {
         this.harvest(best);
@@ -460,6 +482,8 @@ class Game {
       if (!STRUCTS[this.structs[i].t].pad) draw.push({ y: this.structs[i].y, k: 's', i });
     }
     for (let i = 0; i < this.enemies.length; i++) draw.push({ y: this.enemies[i].y, k: 'e', i });
+    for (const n of this.story.npcs) { if (n.state !== 'gone') draw.push({ y: n.y, k: 'h', n }); }
+    for (const n of this.story.npcs) drawCamp(ctx, n);
     draw.push({ y: p.y, k: 'p' });
     draw.sort((a, b) => a.y - b.y);
     for (const d of draw) {
@@ -468,6 +492,7 @@ class Game {
         drawNode(ctx, n, this.nodeAvailable(n, now), this.time);
       } else if (d.k === 's') drawStruct(ctx, this.structs[d.i], this.time);
       else if (d.k === 'e') drawEnemy(ctx, this.enemies[d.i], this.time);
+      else if (d.k === 'h') drawNpc(ctx, d.n, this.time);
       else if (p.fy >= -0.3) {
         // La pila sta dietro al personaggio; se cammina verso l'alto la vediamo davanti.
         drawStack(ctx, p, this.back); drawPlayer(ctx, p, this.time);
@@ -528,6 +553,15 @@ class Game {
     }
     ctx.restore();
 
+    // Sera: verso la fine del giorno la luce cala.
+    const dusk = Math.max(0, (this.story.dayT / DAY_LENGTH - 0.8) / 0.2);
+    if (dusk > 0) { ctx.fillStyle = `rgba(20,25,60,${0.35 * dusk})`; ctx.fillRect(0, 0, vw, vh); }
+    // Frecce verso chi ha bisogno di parlarti, quando è fuori schermo.
+    for (const n of this.story.npcs) {
+      if (!(n.asking || n.state === 'waiting') || n.state === 'dead') continue;
+      edgeArrow(ctx, n.x - camX, n.y - camY, vw, vh, '#e9b949');
+    }
+
     // Bordo rosso quando vieni colpito o hai poca vita.
     const low = 1 - this.hp / maxHp;
     const red = Math.max(this.hurtFlash * 2, low > 0.6 ? (low - 0.6) * 1.5 : 0);
@@ -566,9 +600,9 @@ class Game {
       px: this.player.x, py: this.player.y,
       store: this.store, back: this.back, tools: this.tools, xp: this.xp, got: this.got,
       learned: [...this.learned], upgrades: [...this.upgrades], newRecipes: this.newRecipes,
-      structs: this.structs, sites: this.sites, walked: this.walked, depleted, hp: this.hp,
+      structs: this.structs, sites: this.sites, walked: this.walked, depleted, hp: this.hp, story: this.story,
     };
-    try { localStorage.setItem(SAVE_KEY, JSON.stringify(data)); } catch (e) { /* memoria piena o privata */ }
+    try { localStorage.setItem(slotKey(this.slot), JSON.stringify(data)); } catch (e) { /* memoria piena o privata */ }
   }
   applySave(d) {
     this.player.x = d.px; this.player.y = d.py;
@@ -597,16 +631,28 @@ class Game {
       if (n) n.respawnAt = t;
     }
   }
-  static load() {
+  static readSlot(slot) {
     try {
-      const raw = localStorage.getItem(SAVE_KEY);
-      if (!raw) return null;
-      const d = JSON.parse(raw);
-      if (d.v !== 1 && d.v !== SAVE_VERSION) return null;
-      return new Game(d.seed, d);
+      const raw = localStorage.getItem(slotKey(slot));
+      return raw ? JSON.parse(raw) : null;
     } catch (e) { return null; }
   }
-  static fresh() {
-    return new Game((Math.random() * 2 ** 31) >>> 0, null);
+  static load(slot) {
+    const d = Game.readSlot(slot);
+    if (!d || ![1, 2, SAVE_VERSION].includes(d.v)) return null;
+    try { return new Game(d.seed, d, slot); } catch (e) { return null; }
+  }
+  static fresh(slot) {
+    return new Game((Math.random() * 2 ** 31) >>> 0, null, slot);
+  }
+  static deleteSlot(slot) {
+    try { localStorage.removeItem(slotKey(slot)); } catch (e) { /* niente */ }
+  }
+  // Il vecchio salvataggio unico diventa lo slot 1 (la copia vecchia resta come riserva).
+  static migrateLegacy() {
+    try {
+      const old = localStorage.getItem(LEGACY_SAVE_KEY);
+      if (old && !localStorage.getItem(slotKey(1))) localStorage.setItem(slotKey(1), old);
+    } catch (e) { /* niente */ }
   }
 }

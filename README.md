@@ -2,6 +2,20 @@
 
 Survival 2D vista dall'alto, pensato per iPhone (12 mini) come web app. Niente pubblicità, niente App Store.
 
+## Storia
+
+Sei naufragato su un'isola. L'obiettivo è **andartene con una barca**. Ma non sei solo: ogni 2 giorni approda qualcun altro.
+
+- **Giorni**: un giorno dura 3 minuti. A fine giornata c'è la cena e un riepilogo della notte.
+- **Scorta comune**: il cibo nel magazzino sfama tutto il campo, tu compreso: 2 razioni a persona ogni sera. Bacche = 1 razione, pasto cotto al falò (carne di lupo o cinghiale) = 3 razioni.
+- **Fame**: se salti la cena ti muovi e raccogli più piano. I naufraghi che saltano 3 cene muoiono.
+- **Carestie**: dal giorno 5, ogni 5 giorni, per 2 giorni il cibo ricresce 4 volte più piano. Il giorno prima arriva un avviso.
+- **Come si divide il cibo** (pannello Magazzino): parti uguali, prima tu, prima gli altri.
+- **Naufraghi**: alcuni chiedono aiuto, altri si accampano sulla spiaggia per conto loro, altri ancora possono rubarti. Avvicinati e tocca "Parla". Puoi accoglierli nel campo, dargli cibo, mandarli via o prendere le loro scorte. Gli alleati lavorano (cibo, legna, pietra, barca) ma mangiano dalla scorta comune. Chi viene derubato può tornare di notte a rubare. Quello che fai lo vedono anche gli altri.
+- **Barca**: il cantiere è sulla spiaggia vicino al magazzino. Da finita ha 2 posti; altri si aggiungono (legno 15, corda 5 l'uno). Per partire servono 6 razioni a persona. Scegli tu chi sale.
+- **Finale**: racconta chi è partito, chi è rimasto, chi è morto e cosa hai fatto. Non c'è un finale giusto o sbagliato.
+- **Slot**: 3 salvataggi separati. Il vecchio salvataggio diventa lo slot 1.
+
 ## Come si gioca
 
 - **Muoverti**: appoggia il dito ovunque sullo schermo. Compare un joystick: spostalo per camminare. Più lo sposti, più vai veloce.
@@ -46,6 +60,7 @@ Poi apri `http://localhost:8000`.
 | `js/data.js` | Oggetti, risorse, abilità, strutture, ricette |
 | `js/world.js` | Generazione dell'isola |
 | `js/game.js` | Logica, scena, salvataggio |
+| `js/story.js` | Giorni, cibo, naufraghi, scelte, barca, finale |
 | `js/enemies.js` | Nemici e combattimento |
 | `js/draw.js` | Disegno di risorse, strutture, personaggio, pila |
 | `js/ui.js` | Pannelli e notifiche |

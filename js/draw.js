@@ -25,6 +25,12 @@ function drawRock(ctx, x, y, s, base, light) {
 function drawNode(ctx, n, alive, time) {
   const x = n.x, y = n.y;
   switch (n.type) {
+    case 'cespuglio':
+      if (!alive) { circle(ctx, x, y + 1, 6, '#4f7a3a'); return; }
+      shadow(ctx, x, y + 5, 10, 3);
+      circle(ctx, x - 5, y - 2, 7, '#3f7a2e'); circle(ctx, x + 5, y - 2, 7, '#3f7a2e'); circle(ctx, x, y - 7, 7, '#4a8a36');
+      for (const [dx, dy] of [[-5, -4], [3, -8], [6, -1], [-1, 0], [0, -11]]) circle(ctx, x + dx, y + dy, 2, '#c8385a');
+      return;
     case 'rametti':
       if (!alive) return;
       ctx.strokeStyle = '#7a5230'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
@@ -136,6 +142,17 @@ function drawStruct(ctx, s, time) {
       ctx.fillRect(x + 4, y - 2, 8, 8);
       ctx.beginPath(); ctx.moveTo(x - 1, y - 9); ctx.lineTo(x + 18, y - 9); ctx.lineTo(x + 15, y - 3); ctx.lineTo(x + 2, y - 3); ctx.closePath(); ctx.fill();
       ctx.fillStyle = '#5c616a'; ctx.fillRect(x, y - 9, 18, 2);
+      return;
+    }
+    case 'barca': {
+      ctx.fillStyle = 'rgba(0,0,0,0.2)';
+      ctx.beginPath(); ctx.ellipse(x, y + 8, 26, 7, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#7a5230';
+      ctx.beginPath(); ctx.moveTo(x - 26, y - 4); ctx.lineTo(x + 26, y - 4); ctx.lineTo(x + 18, y + 8); ctx.lineTo(x - 18, y + 8); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#a07548'; ctx.fillRect(x - 24, y - 6, 48, 3);
+      ctx.fillStyle = '#6b4627'; ctx.fillRect(x - 1.5, y - 34, 3, 30);
+      ctx.fillStyle = '#efe6d0';
+      ctx.beginPath(); ctx.moveTo(x + 2, y - 32); ctx.lineTo(x + 20, y - 10); ctx.lineTo(x + 2, y - 10); ctx.closePath(); ctx.fill();
       return;
     }
     case 'fornace': {
@@ -296,4 +313,18 @@ function drawFlyer(ctx, f, tx, ty) {
   const y = f.y0 + (ty - f.y0) * u - Math.sin(Math.PI * u) * 28;
   ctx.fillStyle = ITEM_COLORS[f.item];
   ctx.fillRect(x - COL_W / 2, y - PIECE_H / 2, COL_W, PIECE_H);
+}
+
+// Freccia sul bordo dello schermo verso un punto fuori vista (coordinate schermo).
+function edgeArrow(ctx, sx, sy, vw, vh, color) {
+  if (sx >= 0 && sy >= 0 && sx <= vw && sy <= vh) return;
+  const ang = Math.atan2(sy - vh / 2, sx - vw / 2);
+  const m = 34;
+  const ex = Math.max(m, Math.min(vw - m, vw / 2 + Math.cos(ang) * vw));
+  const ey = Math.max(130, Math.min(vh - m, vh / 2 + Math.sin(ang) * vh));
+  ctx.save();
+  ctx.translate(ex, ey); ctx.rotate(ang);
+  ctx.fillStyle = color;
+  ctx.beginPath(); ctx.moveTo(14, 0); ctx.lineTo(-8, -10); ctx.lineTo(-3, 0); ctx.lineTo(-8, 10); ctx.closePath(); ctx.fill();
+  ctx.restore();
 }

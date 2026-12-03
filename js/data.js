@@ -13,6 +13,9 @@ const ITEMS = {
   carbone:  { name: 'Carbone' },
   ferro:    { name: 'Ferro grezzo' },
   oro:      { name: 'Oro' },
+  bacche:   { name: 'Bacche' },
+  carne:    { name: 'Carne cruda' },
+  pasto:    { name: 'Pasto' },
   corda:    { name: 'Corda' },
   manico:   { name: 'Manico' },
   lingotto: { name: 'Lingotto' },
@@ -21,7 +24,7 @@ const ITEMS = {
 const ITEM_COLORS = {
   ramo: '#7a5230', sasso: '#9b978d', fibra: '#5c9e3f', corda: '#c9a86a', legno: '#a07548',
   pietra: '#7d7a72', carbone: '#2a2a2a', ferro: '#c26b3a', lingotto: '#b8bcc4', oro: '#f2c230',
-  manico: '#d4a86e',
+  manico: '#d4a86e', bacche: '#b83a5a', carne: '#c0504d', pasto: '#e0a050',
 };
 
 const TOOL_NAMES = {
@@ -36,6 +39,8 @@ const WEAPON_DMG = [4, 8, 13, 22];
 // tool/tier: attrezzo e livello minimo richiesto (null = a mani nude).
 // time: secondi di raccolta di base. respawn: secondi prima di ricrescere.
 const NODES = {
+  cespuglio: { name: 'Cespuglio di bacche', skill: 'raccolta', tool: null, tier: 0, time: 1.0, xp: 2, respawn: 90,
+             drops: [['bacche', 1, 2]], block: 0 },
   rametti: { name: 'Rametti', skill: 'raccolta', tool: null, tier: 0, time: 0.8, xp: 2, respawn: 45,
              drops: [['ramo', 1, 2]], block: 0 },
   sassi:   { name: 'Sassi', skill: 'raccolta', tool: null, tier: 0, time: 0.9, xp: 2, respawn: 50,
@@ -89,6 +94,7 @@ const STRUCTS = {
   falegnameria:{ name: 'Falegnameria', radius: 16, station: true, desc: 'Manici, attrezzi di pietra, contenitori.' },
   fornace:     { name: 'Fornace', radius: 14, station: true, desc: 'Fonde il ferro in lingotti.' },
   forgia:      { name: 'Forgia', radius: 15, station: true, desc: 'Il fabbro: attrezzi di ferro.' },
+  barca:       { name: 'Barca', radius: 20, station: true, desc: 'Aggiungi posti e parti con chi vuoi.' },
   rifugio:     { name: 'Rifugio', radius: 22, desc: '+10% esperienza in tutte le abilità.', xpBonus: 0.10 },
   totem:       { name: "Totem d'oro", radius: 10, desc: '+25% esperienza in tutte le abilità.', xpBonus: 0.25 },
 };
@@ -166,7 +172,14 @@ const RECIPES = [
     cost: { oro: 4, pietra: 10, lingotto: 2 }, xp: 40, desc: STRUCTS.totem.desc,
     learn: s => s.got.oro >= 1, learnText: "Trova dell'oro" },
 
+  { id: 'barca', name: 'Barca', out: { struct: 'barca' },
+    cost: { legno: 60, corda: 20, fibra: 20, lingotto: 4 }, xp: 40, desc: 'Lo scafo per lasciare l\'isola: 2 posti, altri si aggiungono dopo.',
+    learn: s => s.day >= 1, learnText: 'Sopravvivi al primo giorno' },
+
   // Falò
+  { id: 'pasto', name: 'Pasto cotto', station: 'falo', out: { item: 'pasto', qty: 1 },
+    cost: { carne: 1 }, xp: 2, desc: 'Vale 3 razioni.',
+    learn: s => s.got.carne >= 1, learnText: 'Procurati della carne' },
   { id: 'carbonella', name: 'Carbone di legna', station: 'falo', out: { item: 'carbone', qty: 1 },
     cost: { legno: 3 }, xp: 3,
     learn: s => s.has('falo'), learnText: 'Costruisci un falò' },
@@ -204,3 +217,38 @@ const RECIPES = [
     cost: { manico: 1, lingotto: 3, corda: 1 }, xp: 20, desc: `Arma: danno ${WEAPON_DMG[3]}.`,
     learn: s => s.has('forgia') && s.level('guerriero') >= 4, learnText: 'Forgia e Guerriero livello 4' },
 ];
+
+// ---------- Storia: fame, naufraghi, fuga ----------
+const DAY_LENGTH = 180;          // secondi reali per giorno
+const RATION_PER_PERSON = 2;     // razioni consumate a fine giorno da ogni persona al campo
+const FOOD_VALUE = { bacche: 1, pasto: 3 };
+const HUNGER_DEBUFF = 0.2;       // -20% velocità e raccolta per ogni giorno di fame di fila
+const HUNGER_DEBUFF_MAX = 0.6;
+const NPC_HEALTH = 3;            // giorni di fame che un naufrago sopporta prima di morire
+// Carestia: ogni FAMINE_EVERY giorni, dura FAMINE_LENGTH giorni. Il cibo ricresce FAMINE_SLOW volte più lento.
+const FAMINE_EVERY = 5;
+const FAMINE_LENGTH = 2;
+const FAMINE_SLOW = 4;
+// Naufraghi: il primo arriva il giorno 2, poi ogni ARRIVAL_EVERY giorni, al massimo NPC_MAX.
+const ARRIVAL_EVERY = 2;
+const NPC_MAX = 6;
+// g: desinenza per la concordanza nei testi (a / o).
+const NPC_NAMES = [['Marta', 'a'], ['Ivo', 'o'], ['Sara', 'a'], ['Teo', 'o'], ['Lina', 'a'], ['Bruno', 'o'], ['Nadia', 'a'], ['Elia', 'o']];
+const NPC_COLORS = ['#3f7cc9', '#8c4fb0', '#c9853f', '#3fa58c', '#b0405a', '#6b8c3f', '#c9b03f', '#4f5fb0'];
+// fiducioso: chiede aiuto. diffidente: si arrangia. opportunista: si arrangia e può rubarti.
+const NPC_TRAITS = {
+  fiducioso:   { name: 'fiducioso',   startTrust: 20 },
+  diffidente:  { name: 'diffidente',  startTrust: -10 },
+  opportunista:{ name: 'opportunista',startTrust: -20 },
+};
+// Lavori degli alleati: produzione al giorno (in carestia il cibo rende 1/3).
+const ROLES = {
+  cibo:   { name: 'Cerca cibo', gives: { bacche: 3 } },
+  legno:  { name: 'Taglia legna', gives: { legno: 6 } },
+  pietra: { name: 'Spacca pietre', gives: { pietra: 4 } },
+  barca:  { name: 'Lavora alla barca', gives: { legno: 4, corda: 2 }, toBoat: true },
+};
+const BOAT_BASE_SEATS = 2;
+const BOAT_MAX_SEATS = 8;
+const SEAT_COST = { legno: 15, corda: 5 };
+const TRIP_RATIONS = 6;          // razioni a persona per il viaggio

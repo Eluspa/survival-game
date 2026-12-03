@@ -17,21 +17,69 @@
   window.addEventListener('resize', resize);
   resize();
 
-  let game = Game.load() || Game.fresh();
-  const ui = new UI(game);
-  game.checkLearn();
-  if (!Object.values(game.got).some(v => v > 0)) {
-    ui.toast('Sei naufragato su un\'isola. Appoggia il dito e muovi il joystick.');
-    ui.toast('Raccogli, poi scarica la pila sul magazzino.');
-  }
+  // Schermata iniziale con 3 slot di salvataggio.
+  const SLOTS = 3;
+  let game = null, ui = null;
+  const titleEl = document.getElementById('title');
+  const slotsEl = document.getElementById('slots');
+  const armed = {};
 
-  window.addEventListener('newgame', () => {
-    game = Game.fresh();
-    ui.attach(game);
+  function slotSummary(d) {
+    if (!d) return 'Vuoto';
+    const st = d.story || { day: 1, npcs: [] };
+    if (st.ended) return `Completata: partito il giorno ${st.ended.day}`;
+    const allies = (st.npcs || []).filter(n => n.state === 'ally').length;
+    return `Giorno ${st.day} · ${allies} al campo · isola n. ${d.seed}`;
+  }
+  function showTitle() {
+    Game.migrateLegacy();
+    titleEl.classList.remove('hidden');
+    slotsEl.innerHTML = '';
+    for (let i = 1; i <= SLOTS; i++) {
+      const d = Game.readSlot(i);
+      const card = document.createElement('div');
+      card.className = 'slot';
+      card.innerHTML = '<div class="slot-top"><span class="slot-name"></span><span class="muted"></span></div><div class="btns"></div>';
+      card.querySelector('.slot-name').textContent = `Slot ${i}`;
+      card.querySelector('.muted').textContent = slotSummary(d);
+      const btns = card.querySelector('.btns');
+      const mk = (label, cls, fn) => { const b = document.createElement('button'); b.className = 'btn ' + cls; b.textContent = label; b.addEventListener('click', fn); btns.appendChild(b); };
+      if (d) mk(d.story && d.story.ended ? 'Rivedi finale' : 'Continua', '', () => start(Game.load(i) || Game.fresh(i)));
+      mk(armed[i] === 'new' ? 'Sicuro? Tocca ancora' : d ? 'Nuova partita qui' : 'Nuova partita', d ? 'danger' : '', () => {
+        if (d && armed[i] !== 'new') { armed[i] = 'new'; showTitle(); return; }
+        armed[i] = null;
+        start(Game.fresh(i), true);
+      });
+      if (d) mk(armed[i] === 'del' ? 'Sicuro? Tocca ancora' : 'Elimina', 'danger', () => {
+        if (armed[i] !== 'del') { armed[i] = 'del'; showTitle(); return; }
+        armed[i] = null; Game.deleteSlot(i); showTitle();
+      });
+      slotsEl.appendChild(card);
+    }
+  }
+  function start(g, isNew) {
+    game = g;
+    if (!ui) ui = new UI(game); else ui.attach(game);
+    titleEl.classList.add('hidden');
     ui.close();
+    game.checkLearn();
     game.save();
-    ui.toast('Nuova isola!');
+    if (isNew) {
+      ui.toast('Sei naufragato su un\'isola. Appoggia il dito e muovi il joystick.');
+      ui.toast('Raccogli cibo e materiali. Per andartene serve una barca.');
+    }
+  }
+  window.addEventListener('totitle', () => {
+    if (game) game.save();
+    game = null;
+    if (ui) { ui.open = null; document.getElementById('panel').classList.add('hidden'); }
+    showTitle();
   });
+  window.addEventListener('newgame', () => {
+    const slot = game ? game.slot : 1;
+    start(Game.fresh(slot), true);
+  });
+  showTitle();
 
   // Input: joystick virtuale flottante. Appare dove appoggi il dito,
   // la manopola segue il dito entro JOY_R. Se esci dal raggio, la base ti segue.
@@ -49,7 +97,7 @@
     input.dy = (input.sy - input.by) / JOY_R;
   }
   canvas.addEventListener('pointerdown', e => {
-    if (ui.isOpen || input.active) return;
+    if (!ui || ui.isOpen || input.active) return;
     input.active = true; input.id = e.pointerId;
     input.bx = e.clientX; input.by = e.clientY;
     moveStick(e.clientX, e.clientY);
@@ -100,7 +148,7 @@
     let move = null;
     if (!ui.isOpen) {
       if (Math.hypot(ax, ay) > 0.2) move = { active: true, dx: Math.max(-1, Math.min(1, ax)), dy: Math.max(-1, Math.min(1, ay)) };
-      if (pressed(0) && game.nearStation) ui.show('station');
+      if (pressed(0)) ui.primaryAction();
       else if (pressed(3)) ui.show('inventory');
       else if (pressed(2)) ui.show('craft');
       else if (pressed(8)) ui.show('skills');
@@ -122,6 +170,7 @@
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
+    if (!game) { requestAnimationFrame(frame); return; }
     const padMove = pollPad(dt);
     const control = input.active ? input : (padMove || input);
     game.update(dt, ui.isOpen ? { active: false, paused: true } : control);
@@ -135,8 +184,8 @@
   }
   requestAnimationFrame(frame);
 
-  document.addEventListener('visibilitychange', () => { if (document.hidden) game.save(); });
-  window.addEventListener('pagehide', () => game.save());
+  document.addEventListener('visibilitychange', () => { if (document.hidden && game) game.save(); });
+  window.addEventListener('pagehide', () => { if (game) game.save(); });
 
   // Funzionamento offline.
   if ('serviceWorker' in navigator && location.protocol === 'https:') {

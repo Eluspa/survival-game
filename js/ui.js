@@ -54,9 +54,8 @@ class UI {
     document.querySelectorAll('.hud-btn').forEach(b => {
       b.addEventListener('click', () => this.show(b.dataset.panel));
     });
-    this.actionEl.addEventListener('click', () => {
-      if (this.game.nearStation) this.show('station');
-    });
+    this.actionEl.addEventListener('click', () => this.primaryAction());
+    this.dayEl = document.getElementById('day-chip');
     document.getElementById('panel-close').addEventListener('click', () => this.close());
     this.panel.addEventListener('click', e => { if (e.target === this.panel) this.close(); });
     this.attach(game);
@@ -97,12 +96,35 @@ class UI {
       this.stackEl.textContent = txt;
       this.stackEl.classList.toggle('full', n >= cap);
     }
-    const st = this.isOpen ? null : g.nearStation;
-    if (st !== this.lastStation) {
-      this.lastStation = st;
-      this.actionEl.textContent = st ? `${this.padConnected ? '(A) ' : ''}Usa: ${STRUCTS[st].name}` : '';
-      this.actionEl.classList.toggle('hidden', !st);
+    // Pulsante d'azione: parlare con un naufrago ha la precedenza sulla bottega.
+    const npc = g.nearNpc && g.nearNpc.state !== 'dead' ? g.nearNpc : null;
+    const label = this.isOpen ? '' : npc ? `Parla: ${npc.name}` : g.nearStation ? `Usa: ${STRUCTS[g.nearStation].name}` : '';
+    const full = label ? `${this.padConnected ? '(A) ' : ''}${label}` : '';
+    if (full !== this.lastStation) {
+      this.lastStation = full;
+      this.actionEl.textContent = full;
+      this.actionEl.classList.toggle('hidden', !full);
     }
+    // Giorno, cibo, carestia.
+    const st = g.story;
+    const day = `Giorno ${st.day} · Cibo ${g.foodUnits()}${g.famine() ? ' · Carestia' : ''}${st.hungerDays ? ' · Fame' : ''}`;
+    if (day !== this.lastDay) {
+      this.lastDay = day;
+      this.dayEl.textContent = day;
+      this.dayEl.classList.toggle('alert', g.famine() || st.hungerDays > 0);
+    }
+    const pct = Math.round(100 * st.dayT / DAY_LENGTH);
+    if (pct !== this.lastPct) { this.lastPct = pct; this.dayEl.style.setProperty('--p', pct + '%'); }
+    // Riepilogo della notte o finale in attesa.
+    if (!this.isOpen && st.report) this.show('report');
+    if (!this.isOpen && st.ended) this.show('ending');
+  }
+
+  primaryAction() {
+    const g = this.game;
+    if (this.isOpen) return;
+    if (g.nearNpc && g.nearNpc.state !== 'dead') { this.npc = g.nearNpc; this.npcMsg = ''; this.show('npc'); }
+    else if (g.nearStation) this.show('station');
   }
 
   refresh() {
@@ -143,6 +165,7 @@ class UI {
     this.open = name;
     this.station = name === 'station' ? this.game.nearStation : null;
     this.resetArmed = false;
+    this.departArmed = false;
     if (name === 'craft') this.game.newRecipes = 0;
     this.panel.classList.remove('hidden');
     this.body.scrollTop = 0;
@@ -150,6 +173,8 @@ class UI {
     this.refresh();
   }
   close() {
+    if (this.open === 'ending') return; // dal finale si esce solo tornando al titolo
+    if (this.open === 'report') this.game.story.report = null;
     this.open = null;
     this.panel.classList.add('hidden');
     this.game.save();
@@ -159,6 +184,7 @@ class UI {
     const fn = {
       inventory: this.renderInventory, craft: this.renderCraft, skills: this.renderSkills,
       menu: this.renderMenu, station: this.renderStation,
+      npc: this.renderNpc, report: this.renderReport, ending: this.renderEnding,
     }[this.open];
     const scroll = this.body.scrollTop;
     this.body.innerHTML = '';
@@ -192,6 +218,24 @@ class UI {
   renderInventory() {
     const g = this.game;
     this.title.textContent = 'Magazzino';
+    const st = g.story;
+    const allies = g.allies();
+    this.body.appendChild(this.h('div', 'section-title', `Campo: ${allies.length + 1} persone, ${(allies.length + 1) * RATION_PER_PERSON} razioni a cena`));
+    this.body.appendChild(this.h('p', 'muted', `Scorta: ${g.foodUnits()} razioni (bacche 1, pasto cotto 3). ${allies.length ? 'Al campo: ' + allies.map(a => a.name).join(', ') + '.' : ''}`));
+    const pol = this.h('div', 'cost');
+    for (const [k, label] of [['uguale', 'Parti uguali'], ['prima_io', 'Prima io'], ['prima_altri', 'Prima gli altri']]) {
+      const b = this.h('button', 'btn', label);
+      if (st.policy !== k) { b.style.background = '#444a52'; b.style.color = '#f2efe6'; }
+      b.addEventListener('click', () => { st.policy = k; this.render(); });
+      pol.appendChild(b);
+    }
+    this.body.appendChild(this.h('div', 'muted', 'Se il cibo non basta, a cena:'));
+    this.body.appendChild(pol);
+    this.body.appendChild(this.h('p', 'muted', {
+      uguale: 'Si divide tutto in parti uguali: se non basta per tutti, nessuno è sazio.',
+      prima_io: 'Mangi tu per primo, poi gli altri finché c\'è cibo.',
+      prima_altri: 'Mangiano prima gli altri, tu per ultimo.',
+    }[st.policy]));
     this.body.appendChild(this.h('div', 'section-title', `Sulla schiena: ${g.backTotal()}/${g.capacity()}`));
     if (g.backTotal()) this.body.appendChild(this.itemGrid(g.back));
     else this.body.appendChild(this.h('p', 'muted', 'Niente. Avvicinati a rami, sassi ed erba: li raccogli da solo e si impilano sulla schiena.'));
@@ -260,8 +304,101 @@ class UI {
   }
 
   // Bottega: ricette che si creano qui. Materiali dal magazzino e poi dalla pila.
+  // ---------- Naufraghi ----------
+  renderNpc() {
+    const g = this.game, n = this.npc;
+    this.title.textContent = n.name;
+    const state = { waiting: 'chiede aiuto', solo: 'vive per conto suo', hostile: 'ostile', ally: 'al campo' }[n.state] || '';
+    this.body.appendChild(this.h('div', 'muted', `${n.trait === 'fiducioso' ? 'fiducios' + o(n) : NPC_TRAITS[n.trait].name} · ${state} · ${g.npcStatus(n)}`));
+    this.body.appendChild(this.h('p', 'say', g.npcSays(n)));
+    if (this.npcMsg) this.body.appendChild(this.h('p', 'result', this.npcMsg));
+    for (const c of g.npcChoices(n)) {
+      const card = this.h('div', 'recipe' + (c.selected ? ' locked' : ''));
+      const top = this.h('div', 'recipe-top');
+      const left = this.h('div');
+      left.appendChild(this.h('div', 'recipe-name', c.label + (c.selected ? ' (attuale)' : '')));
+      if (c.note) left.appendChild(this.h('div', 'recipe-desc', c.note));
+      top.appendChild(left);
+      const btn = this.h('button', 'btn', 'Scegli');
+      btn.disabled = !!c.disabled || !!c.selected;
+      btn.addEventListener('click', () => { this.npcMsg = g.choose(n, c.id); this.render(); this.refresh(); });
+      top.appendChild(btn);
+      card.appendChild(top);
+      this.body.appendChild(card);
+    }
+  }
+
+  renderReport() {
+    const r = this.game.story.report;
+    this.title.textContent = `Notte del giorno ${r.day}`;
+    for (const l of r.lines) this.body.appendChild(this.h('p', 'line', l));
+    const btn = this.h('button', 'btn wide', `Inizia il giorno ${r.day + 1}`);
+    btn.addEventListener('click', () => this.close());
+    this.body.appendChild(btn);
+  }
+
+  renderEnding() {
+    const e = this.game.story.ended;
+    this.title.textContent = 'Hai lasciato l\'isola';
+    for (const l of e.lines) this.body.appendChild(this.h('p', 'line', l));
+    const btn = this.h('button', 'btn wide', 'Torna al titolo');
+    btn.addEventListener('click', () => window.dispatchEvent(new CustomEvent('totitle')));
+    this.body.appendChild(btn);
+  }
+
+  // Barca: posti e partenza.
+  renderBoat() {
+    const g = this.game, st = g.story;
+    this.title.textContent = 'Barca';
+    this.body.appendChild(this.h('p', 'muted', `Posti: ${st.seats} (tu compreso). Per il viaggio servono ${TRIP_RATIONS} razioni a persona. Scorta: ${g.foodUnits()} razioni.`));
+    const seat = this.h('div', 'recipe');
+    const top = this.h('div', 'recipe-top');
+    top.appendChild(this.h('div', 'recipe-name', 'Aggiungi un posto'));
+    const add = this.h('button', 'btn', 'Costruisci');
+    add.disabled = st.seats >= BOAT_MAX_SEATS || Object.entries(SEAT_COST).some(([k, q]) => g.total(k) < q);
+    add.addEventListener('click', () => { g.addSeat(); this.render(); });
+    top.appendChild(add);
+    seat.appendChild(top);
+    seat.appendChild(this.costRow({ cost: SEAT_COST }));
+    this.body.appendChild(seat);
+
+    this.body.appendChild(this.h('div', 'section-title', 'Chi parte con te'));
+    this.crew = this.crew || new Set();
+    const cands = g.boardCandidates();
+    for (const id of [...this.crew]) if (!cands.some(n => n.id === id)) this.crew.delete(id);
+    if (!cands.length) this.body.appendChild(this.h('p', 'muted', 'Nessuno è disposto a partire con te.'));
+    for (const n of cands) {
+      const on = this.crew.has(n.id);
+      const card = this.h('div', 'recipe');
+      const row = this.h('div', 'recipe-top');
+      const left = this.h('div');
+      left.appendChild(this.h('div', 'recipe-name', n.name));
+      left.appendChild(this.h('div', 'recipe-desc', `${n.state === 'ally' ? 'al campo' : 'vive per conto suo'} · ${g.npcStatus(n)}`));
+      row.appendChild(left);
+      const b = this.h('button', 'btn', on ? 'A bordo' : 'Lascia');
+      if (!on) b.style.background = '#444a52', b.style.color = '#f2efe6';
+      b.disabled = !on && this.crew.size >= st.seats - 1;
+      b.addEventListener('click', () => { on ? this.crew.delete(n.id) : this.crew.add(n.id); this.render(); });
+      row.appendChild(b);
+      card.appendChild(row);
+      this.body.appendChild(card);
+    }
+    const people = this.crew.size + 1, need = TRIP_RATIONS * people;
+    const go = this.h('button', 'btn wide', this.departArmed ? `Conferma: partite in ${people}` : `Parti (${people} a bordo, ${need} razioni)`);
+    go.disabled = g.foodUnits() < need;
+    if (go.disabled) this.body.appendChild(this.h('p', 'muted', `Mancano ${need - g.foodUnits()} razioni per il viaggio.`));
+    go.addEventListener('click', () => {
+      if (!this.departArmed) { this.departArmed = true; this.render(); return; }
+      this.departArmed = false;
+      g.depart([...this.crew]);
+      this.open = null; this.show('ending');
+    });
+    this.body.appendChild(go);
+  }
+
   renderStation() {
     const g = this.game, st = this.station;
+    if (st === 'barca') return this.renderBoat();
     this.title.textContent = STRUCTS[st].name;
     this.body.appendChild(this.h('p', 'muted', STRUCTS[st].desc + ' I materiali si prendono dal magazzino e dalla pila.'));
     const here = RECIPES.filter(r => r.station === st);
@@ -337,7 +474,10 @@ class UI {
     this.body.appendChild(this.h('p', 'muted',
       `Controller: ${this.padConnected ? 'collegato' : 'non rilevato'}. Levetta sinistra o croce: muoversi. ` +
       'A: usa bottega / conferma. B: chiudi. X: Ricette. Y: Magazzino. Select: Abilità. Start: Menu.'));
-    this.body.appendChild(this.h('p', 'muted', `Isola n. ${g.world.seed}. Il gioco si salva da solo.`));
+    this.body.appendChild(this.h('p', 'muted', `Isola n. ${g.world.seed}, slot ${g.slot}. Il gioco si salva da solo.`));
+    const tt = this.h('button', 'btn wide', 'Torna al titolo (salva)');
+    tt.addEventListener('click', () => { g.save(); window.dispatchEvent(new CustomEvent('totitle')); });
+    this.body.appendChild(tt);
     const btn = this.h('button', 'btn danger wide', this.resetArmed ? 'Tocca ancora per confermare' : 'Nuova isola (cancella i progressi)');
     btn.addEventListener('click', () => {
       if (!this.resetArmed) { this.resetArmed = true; this.render(); return; }

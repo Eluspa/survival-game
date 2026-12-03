@@ -153,7 +153,10 @@ Object.assign(Game.prototype, {
       if (target.hp <= 0) {
         const def = ENEMIES[target.type];
         this.addXp('guerriero', def.xp * (1 + ENEMY_HP_GROWTH * (target.level - 1)));
-        this.ui.toast(`${def.name} liv. ${target.level} sconfitto!`);
+        // Carne: lupi e cinghiali, sulla pila se c'è posto.
+        const meat = Math.min({ lupo: 1, cinghiale: 2 }[target.type] || 0, this.capacity() - this.backTotal());
+        if (meat > 0) { this.back.carne = this.onBack('carne') + meat; this.got.carne = (this.got.carne || 0) + meat; }
+        this.ui.toast(`${def.name} liv. ${target.level} sconfitto!${meat > 0 ? ` +${meat} carne` : ''}`);
       }
     }
     if (this.swing) { this.swing.t -= dt; if (this.swing.t <= 0) this.swing = null; }

@@ -144,6 +144,32 @@ function generateWorld(seed) {
   ensure('ferro', 8, [T.ROCKY, T.GRASS]);
   ensure('oro', 4, [T.ROCKY, T.GRASS]);
 
+  // Cespugli di bacche: passaggio separato con un generatore a parte, così le isole
+  // già salvate restano identiche (stesse risorse, stessi indici) e i cespugli si aggiungono in coda.
+  const rng2 = mulberry32((seed ^ 0x5bd1e995) >>> 0);
+  const free = [];
+  for (let y = 0; y < MAP_H; y++) for (let x = 0; x < MAP_W; x++) {
+    const t = tiles[y * MAP_W + x];
+    if ((t === T.GRASS || t === T.FOREST) && nodeAt[y * MAP_W + x] === -1 &&
+        !(Math.abs(x - spawn.x) <= 1 && Math.abs(y - spawn.y) <= 1)) free.push({ x, y, t });
+  }
+  for (const f of free) {
+    if (rng2() < (f.t === T.FOREST ? 0.04 : 0.03)) {
+      nodes.push({ type: 'cespuglio', tx: f.x, ty: f.y, x: f.x * TILE + TILE / 2 + (rng2() - 0.5) * 10,
+                   y: f.y * TILE + TILE / 2 + (rng2() - 0.5) * 10, respawnAt: 0 });
+      nodeAt[f.y * MAP_W + f.x] = nodes.length - 1;
+    }
+  }
+  // Almeno 4 cespugli vicino al via.
+  let near = nodes.filter(n => n.type === 'cespuglio' && Math.hypot(n.tx - spawn.x, n.ty - spawn.y) <= 9).length;
+  const pool = free.filter(f => nodeAt[f.y * MAP_W + f.x] === -1 && Math.hypot(f.x - spawn.x, f.y - spawn.y) <= 9);
+  while (near < 4 && pool.length) {
+    const f = pool.splice(Math.floor(rng2() * pool.length), 1)[0];
+    nodes.push({ type: 'cespuglio', tx: f.x, ty: f.y, x: f.x * TILE + TILE / 2, y: f.y * TILE + TILE / 2, respawnAt: 0 });
+    nodeAt[f.y * MAP_W + f.x] = nodes.length - 1;
+    near++;
+  }
+
   return { seed, tiles, nodes, nodeAt, spawn };
 }
 
