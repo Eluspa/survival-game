@@ -134,7 +134,7 @@ class UI {
     this.title.textContent = 'Zaino';
     const items = Object.keys(ITEMS).filter(k => g.count(k) > 0);
     if (!items.length) {
-      this.body.appendChild(this.h('p', 'muted', 'Vuoto. Trascina il dito per camminare: vicino a rami, sassi ed erba raccogli da solo.'));
+      this.body.appendChild(this.h('p', 'muted', 'Vuoto. Usa il joystick per camminare: vicino a rami, sassi ed erba raccogli da solo.'));
     } else {
       const grid = this.h('div', 'grid');
       for (const k of items) {
@@ -238,7 +238,7 @@ class UI {
     const g = this.game;
     this.title.textContent = 'Menu';
     this.body.appendChild(this.h('p', 'muted',
-      'Trascina il dito per muoverti. Vicino a una risorsa raccogli da solo. ' +
+      'Appoggia il dito ovunque: compare un joystick, spostalo per camminare. Vicino a una risorsa raccogli da solo. ' +
       'Più fai una cosa, più migliori. Le ricette si imparano con la pratica.'));
     this.body.appendChild(this.h('p', 'muted', `Isola n. ${g.world.seed}. Il gioco si salva da solo.`));
     const btn = this.h('button', 'btn danger wide', this.resetArmed ? 'Tocca ancora per confermare' : 'Nuova isola (cancella i progressi)');

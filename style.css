@@ -89,7 +89,7 @@ html, body {
 
 #tools {
   position: absolute;
-  top: calc(var(--safe-top) + 60px);
+  bottom: calc(var(--safe-bottom) + 12px);
   left: calc(var(--safe-left) + 8px);
   display: flex;
   gap: 6px;
@@ -104,7 +104,7 @@ html, body {
 #hint {
   position: absolute;
   left: 50%;
-  bottom: calc(var(--safe-bottom) + 92px);
+  top: calc(var(--safe-top) + 60px);
   transform: translateX(-50%);
   background: rgba(20, 24, 30, 0.85);
   padding: 8px 12px;
@@ -117,9 +117,9 @@ html, body {
   position: absolute;
   left: 12px;
   right: 12px;
-  bottom: calc(var(--safe-bottom) + 16px);
+  top: calc(var(--safe-top) + 92px);
   display: flex;
-  flex-direction: column-reverse;
+  flex-direction: column;
   align-items: center;
   gap: 6px;
 }
@@ -135,7 +135,7 @@ html, body {
 .toast.learn { border-color: var(--ok); }
 .toast.level { border-color: #6fa8dc; }
 .toast.fade { opacity: 0; transition: opacity 0.4s; }
-@keyframes toast-in { from { transform: translateY(8px); opacity: 0; } }
+@keyframes toast-in { from { transform: translateY(-8px); opacity: 0; } }
 
 .hidden { display: none !important; }
 

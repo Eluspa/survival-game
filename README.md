@@ -4,7 +4,7 @@ Survival 2D vista dall'alto, pensato per iPhone (12 mini) come web app. Niente p
 
 ## Come si gioca
 
-- **Muoverti**: tieni il dito sullo schermo e trascinalo. Il personaggio va verso il dito.
+- **Muoverti**: appoggia il dito ovunque sullo schermo. Compare un joystick: spostalo per camminare. Più lo sposti, più vai veloce.
 - **Raccogliere**: avvicinati a una risorsa e la raccogli da solo.
 - **Attrezzi**: a mani nude raccogli rami, sassi ed erba. L'ascia apre gli alberi, il piccone le rocce. Gli attrezzi migliori (pietra, ferro) aprono le risorse rare.
 - **Abilità**: Raccoglitore, Taglialegna, Minatore, Artigiano, Esploratore. Più le usi, più crescono: vai più veloce, raccogli di più, risparmi materiali.

@@ -198,8 +198,9 @@ class Game {
     if (input.active) {
       const dx = input.dx, dy = input.dy;
       const len = Math.hypot(dx, dy);
-      if (len > 12) {
-        const speed = BASE_SPEED * (1 + 0.03 * (this.level('esplora') - 1)) * Math.min(1, (len - 12) / 50);
+      // dx, dy: spostamento del joystick normalizzato (lunghezza 0..1).
+      if (len > 0.15) {
+        const speed = BASE_SPEED * (1 + 0.03 * (this.level('esplora') - 1)) * Math.min(1, (len - 0.15) / 0.7);
         const vx = dx / len * speed * dt, vy = dy / len * speed * dt;
         const ox = p.x, oy = p.y;
         if (!this.blocked(p.x + vx, p.y)) p.x += vx;
