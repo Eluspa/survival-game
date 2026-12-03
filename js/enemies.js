@@ -8,9 +8,12 @@ Object.assign(Game.prototype, {
     for (const k in SKILLS) sum += this.level(k) - 1;
     return sum;
   },
-  maxHp() { return PLAYER_HP_BASE + PLAYER_HP_PER_LEVEL * (this.level('guerriero') - 1); },
+  maxHp() {
+    return PLAYER_HP_BASE + PLAYER_HP_PER_LEVEL * (this.level('guerriero') - 1) + HP_PER_DANGER * this.danger();
+  },
   attackDamage() {
-    return WEAPON_DMG[this.tools.arma || 0] * (1 + 0.06 * (this.level('guerriero') - 1));
+    return WEAPON_DMG[this.tools.arma || 0] *
+      (1 + 0.06 * (this.level('guerriero') - 1) + DMG_PER_DANGER * this.danger());
   },
   // Distanza dal magazzino in tessere.
   baseDist(x, y) {
@@ -26,6 +29,8 @@ Object.assign(Game.prototype, {
       if (!isWalkableTile(tileAt(this.world, x + Math.cos(ang) * e.r, y + Math.sin(ang) * e.r))) return true;
     }
     if (this.inSafeZone(x, y)) return true; // non entrano nella zona sicura
+    // Territorio: i nemici forti non si avvicinano troppo alla base.
+    if (this.baseDist(x, y) - SAFE_RADIUS < ENEMIES[e.type].minDist * 0.6) return true;
     for (const s of this.structs) {
       const r = STRUCTS[s.t].radius;
       if (r && Math.hypot(s.x - x, s.y - y) < r + e.r) return true;
@@ -36,22 +41,24 @@ Object.assign(Game.prototype, {
   spawnEnemy() {
     const p = this.player;
     const D = this.danger();
-    const types = Object.keys(ENEMIES).filter(t => ENEMIES[t].minDanger <= D);
+    const typesAt = beyond => Object.keys(ENEMIES).filter(t => ENEMIES[t].minDanger <= D && ENEMIES[t].minDist <= beyond);
     for (let tries = 0; tries < 12; tries++) {
       const ang = Math.random() * Math.PI * 2;
       const dist = (8 + Math.random() * 4) * TILE;
       const x = p.x + Math.cos(ang) * dist, y = p.y + Math.sin(ang) * dist;
       const t = tileAt(this.world, x, y);
       if (!isWalkableTile(t)) continue;
-      if (this.baseDist(x, y) < SAFE_RADIUS + 2) continue;
+      const beyond = this.baseDist(x, y) - SAFE_RADIUS; // tessere oltre il confine
+      if (beyond < SPAWN_BUFFER) continue;
+      const types = typesAt(beyond);
       // Lupi ovunque, cinghiali nei boschi, golem sulle rocce (se disponibili).
       let type = types[Math.floor(Math.random() * types.length)];
       if (t === T.ROCKY && types.includes('golem') && Math.random() < 0.6) type = 'golem';
       if (t === T.FOREST && types.includes('cinghiale') && Math.random() < 0.5) type = 'cinghiale';
       const def = ENEMIES[type];
       // Livello: pericolo generale + distanza dalla base.
-      const level = 1 + Math.floor(D / 3) + Math.floor(Math.max(0, this.baseDist(x, y) - SAFE_RADIUS) / 12);
-      const hp = Math.round(def.hp * (1 + 0.35 * (level - 1)));
+      const level = 1 + Math.floor(D / DANGER_PER_LEVEL) + Math.floor((beyond - SPAWN_BUFFER) / DIST_PER_LEVEL);
+      const hp = Math.round(def.hp * (1 + ENEMY_HP_GROWTH * (level - 1)));
       const e = { type, level, x, y, hp, maxHp: hp, r: def.r, cd: 1, hit: 0, state: 'wander',
                   wx: x, wy: y, wanderT: 0, fx: 1, step: 0, chargeT: 0 };
       if (this.enemyBlocked(e, x, y)) continue;
@@ -70,16 +77,16 @@ Object.assign(Game.prototype, {
     }
 
     // Comparsa: solo quando sei fuori dalla zona sicura.
-    const maxEnemies = Math.min(7, 2 + Math.floor(D / 5));
+    const maxEnemies = Math.min(MAX_ENEMIES, 1 + Math.floor(D / ENEMIES_PER_DANGER));
     this.spawnTimer -= dt;
     if (!safe && this.spawnTimer <= 0) {
-      this.spawnTimer = Math.max(3, 9 - D * 0.2);
+      this.spawnTimer = Math.max(5, 10 - D * 0.15);
       if (this.enemies.length < maxEnemies) this.spawnEnemy();
     }
 
     // Vita: si rigenera dopo un po' senza colpi, veloce nella zona sicura.
     const maxHp = this.maxHp();
-    if (this.time - this.lastHurt > 4 || safe) this.hp = Math.min(maxHp, this.hp + (safe ? 12 : 2) * dt);
+    if (this.time - this.lastHurt > 3 || safe) this.hp = Math.min(maxHp, this.hp + (safe ? 12 : 3) * dt);
 
     for (const e of this.enemies) {
       const def = ENEMIES[e.type];
@@ -120,7 +127,7 @@ Object.assign(Game.prototype, {
       // Morso / colpo.
       if (e.state === 'chase' && d < e.r + PLAYER_R + 12 && e.cd <= 0) {
         e.cd = 1.1;
-        const dmg = Math.round(def.dmg * (1 + 0.25 * (e.level - 1)));
+        const dmg = Math.round(def.dmg * (1 + ENEMY_DMG_GROWTH * (e.level - 1)));
         this.hp -= dmg;
         this.lastHurt = this.time;
         this.hurtFlash = 0.25;
@@ -145,7 +152,7 @@ Object.assign(Game.prototype, {
       this.addXp('guerriero', 0.5);
       if (target.hp <= 0) {
         const def = ENEMIES[target.type];
-        this.addXp('guerriero', def.xp * (1 + 0.3 * (target.level - 1)));
+        this.addXp('guerriero', def.xp * (1 + ENEMY_HP_GROWTH * (target.level - 1)));
         this.ui.toast(`${def.name} liv. ${target.level} sconfitto!`);
       }
     }

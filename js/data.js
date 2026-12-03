@@ -98,11 +98,26 @@ const STATION_REACH = 46;
 // ---------- Nemici ----------
 // Zona sicura attorno al magazzino (in tessere). Fuori ci sono i nemici.
 const SAFE_RADIUS = 9;
+// Fascia subito fuori dalla zona sicura dove i nemici non compaiono (in tessere).
+const SPAWN_BUFFER = 3;
+// Livello dei nemici: +1 ogni DANGER_PER_LEVEL punti di pericolo e ogni DIST_PER_LEVEL tessere oltre il confine.
+const DANGER_PER_LEVEL = 12;
+const DIST_PER_LEVEL = 6;
+// Crescita del nemico per livello.
+const ENEMY_HP_GROWTH = 0.3;
+const ENEMY_DMG_GROWTH = 0.2;
+// Anche tu ti rafforzi con l'esperienza: per ogni punto di pericolo.
+const HP_PER_DANGER = 2;
+const DMG_PER_DANGER = 0.02;
+// Nemici insieme al massimo: 1 + 1 ogni ENEMIES_PER_DANGER punti di pericolo, fino a MAX_ENEMIES.
+const ENEMIES_PER_DANGER = 8;
+const MAX_ENEMIES = 6;
 // Statistiche al livello 1. Crescono con il livello del nemico.
 const ENEMIES = {
-  lupo:      { name: 'Lupo',      hp: 20, dmg: 5,  speed: 95, r: 9,  xp: 6,  minDanger: 0 },
-  cinghiale: { name: 'Cinghiale', hp: 36, dmg: 8,  speed: 75, r: 11, xp: 10, minDanger: 6, charge: 175 },
-  golem:     { name: 'Golem',     hp: 80, dmg: 14, speed: 48, r: 13, xp: 22, minDanger: 12 },
+// minDanger: pericolo minimo. minDist: tessere oltre il confine della zona sicura.
+  lupo:      { name: 'Lupo',      hp: 20, dmg: 5,  speed: 95, r: 9,  xp: 6,  minDanger: 0,  minDist: 0 },
+  cinghiale: { name: 'Cinghiale', hp: 36, dmg: 8,  speed: 75, r: 11, xp: 10, minDanger: 6,  minDist: 5, charge: 175 },
+  golem:     { name: 'Golem',     hp: 80, dmg: 14, speed: 48, r: 13, xp: 22, minDanger: 12, minDist: 10 },
 };
 const PLAYER_HP_BASE = 50;
 const PLAYER_HP_PER_LEVEL = 10;
