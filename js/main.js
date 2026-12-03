@@ -79,13 +79,52 @@
   document.addEventListener('touchmove', e => { if (!e.target.closest('#panel-body')) e.preventDefault(); }, { passive: false });
   document.addEventListener('gesturestart', e => e.preventDefault());
 
+  // Controller (Gamepad API, mappatura standard):
+  // levetta sinistra o croce = muoversi, A = usa bottega / conferma, B = chiudi,
+  // X = Ricette, Y = Magazzino, Select = Abilità, Start = Menu.
+  const pad = { connected: false, prev: [], navCd: 0 };
+  window.addEventListener('gamepadconnected', e => ui.toast(`Controller collegato: ${e.gamepad.id.slice(0, 40)}`, 'learn'));
+  window.addEventListener('gamepaddisconnected', () => ui.toast('Controller scollegato'));
+  function pollPad(dt) {
+    const list = navigator.getGamepads ? navigator.getGamepads() : [];
+    let gp = null;
+    for (const g of list) if (g && g.connected) { gp = g; break; }
+    pad.connected = !!gp;
+    ui.padConnected = pad.connected;
+    if (!gp) return null;
+    const btn = i => !!(gp.buttons[i] && gp.buttons[i].pressed);
+    const pressed = i => btn(i) && !pad.prev[i];
+    let ax = gp.axes[0] || 0, ay = gp.axes[1] || 0;
+    if (btn(14)) ax = -1; if (btn(15)) ax = 1;
+    if (btn(12)) ay = -1; if (btn(13)) ay = 1;
+    let move = null;
+    if (!ui.isOpen) {
+      if (Math.hypot(ax, ay) > 0.2) move = { active: true, dx: Math.max(-1, Math.min(1, ax)), dy: Math.max(-1, Math.min(1, ay)) };
+      if (pressed(0) && game.nearStation) ui.show('station');
+      else if (pressed(3)) ui.show('inventory');
+      else if (pressed(2)) ui.show('craft');
+      else if (pressed(8)) ui.show('skills');
+      else if (pressed(9)) ui.show('menu');
+    } else {
+      pad.navCd -= dt;
+      if (pressed(1) || pressed(9)) ui.close();
+      else if (pressed(0)) ui.padPress();
+      else if (pad.navCd <= 0 && Math.abs(ay) > 0.6) { ui.padMove(ay > 0 ? 1 : -1); pad.navCd = 0.22; }
+      else if (Math.abs(ay) < 0.3) pad.navCd = 0;
+    }
+    pad.prev = gp.buttons.map(b => b.pressed);
+    return move;
+  }
+
   // Ciclo di gioco.
   let last = performance.now();
   let saveTimer = 0;
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
-    game.update(dt, ui.isOpen ? { active: false } : input);
+    const padMove = pollPad(dt);
+    const control = input.active ? input : (padMove || input);
+    game.update(dt, ui.isOpen ? { active: false, paused: true } : control);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     game.render(ctx, vw, vh);
     drawJoystick();

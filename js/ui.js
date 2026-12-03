@@ -48,6 +48,8 @@ class UI {
     this.lastStack = '';
     this.lastStation = undefined;
     this.resetArmed = false;
+    this.padConnected = false;
+    this.padFocus = 0;
 
     document.querySelectorAll('.hud-btn').forEach(b => {
       b.addEventListener('click', () => this.show(b.dataset.panel));
@@ -98,7 +100,7 @@ class UI {
     const st = this.isOpen ? null : g.nearStation;
     if (st !== this.lastStation) {
       this.lastStation = st;
-      this.actionEl.textContent = st ? `Usa: ${STRUCTS[st].name}` : '';
+      this.actionEl.textContent = st ? `${this.padConnected ? '(A) ' : ''}Usa: ${STRUCTS[st].name}` : '';
       this.actionEl.classList.toggle('hidden', !st);
     }
   }
@@ -109,7 +111,7 @@ class UI {
     this.badge.textContent = n;
     this.badge.classList.toggle('hidden', !n);
     this.toolsEl.innerHTML = '';
-    for (const t of ['ascia', 'piccone']) {
+    for (const t of ['ascia', 'piccone', 'arma']) {
       if (!g.tools[t]) continue;
       const d = document.createElement('div');
       d.className = 'tool';
@@ -119,7 +121,25 @@ class UI {
     if (this.open) this.render();
   }
 
+  // Navigazione col controller dentro i pannelli.
+  padItems() { return [...this.body.querySelectorAll('.btn:not([disabled])'), document.getElementById('panel-close')]; }
+  padApply() {
+    const items = this.padItems();
+    document.querySelectorAll('.pad-focus').forEach(e => e.classList.remove('pad-focus'));
+    if (!this.padConnected || !items.length) return;
+    this.padFocus = Math.max(0, Math.min(items.length - 1, this.padFocus));
+    const el = items[this.padFocus];
+    el.classList.add('pad-focus');
+    el.scrollIntoView({ block: 'nearest' });
+  }
+  padMove(dir) { this.padFocus += dir; this.padApply(); }
+  padPress() {
+    const el = this.padItems()[this.padFocus];
+    if (el) el.click();
+  }
+
   show(name) {
+    this.padFocus = 0;
     this.open = name;
     this.station = name === 'station' ? this.game.nearStation : null;
     this.resetArmed = false;
@@ -144,6 +164,7 @@ class UI {
     this.body.innerHTML = '';
     fn.call(this);
     this.body.scrollTop = scroll;
+    this.padApply();
   }
 
   h(tag, cls, text) {
@@ -182,6 +203,8 @@ class UI {
     for (const t of ['ascia', 'piccone']) {
       this.body.appendChild(this.h('div', 'muted', TOOL_NAMES[t][g.tools[t]] + (g.tools[t] ? '' : ` (nessun ${t})`)));
     }
+    this.body.appendChild(this.h('div', 'muted', `Arma: ${TOOL_NAMES.arma[g.tools.arma || 0]} (danno ${Math.round(g.attackDamage())})`));
+    this.body.appendChild(this.h('div', 'muted', `Vita: ${Math.ceil(g.hp)}/${g.maxHp()}`));
     for (const u of g.upgrades) this.body.appendChild(this.h('div', 'muted', `${UPGRADES[u].name}: pila +${UPGRADES[u].bonus}`));
     const built = g.structs.filter(s => s.t !== 'magazzino');
     if (built.length || g.sites.length) {
@@ -288,6 +311,7 @@ class UI {
       const L = pr.L;
       if (k === 'esplora') eff = `Velocità +${3 * (L - 1)}%`;
       else if (k === 'artigiano') eff = `Risparmio materiali ${Math.round(Math.min(30, 3 * (L - 1)))}%`;
+      else if (k === 'guerriero') eff = `Danni +${6 * (L - 1)}% · Vita ${PLAYER_HP_BASE + PLAYER_HP_PER_LEVEL * (L - 1)}`;
       else if (k === 'forza') eff = `Pila +${STACK_PER_LEVEL * (L - 1)} pezzi`;
       else eff = `Velocità +${8 * (L - 1)}% · Resa extra ${Math.round(Math.min(60, 4 * (L - 1)))}%`;
       const xpTxt = L >= SKILL_MAX ? 'Massimo' : `${Math.floor(pr.cur)}/${pr.need} XP`;
@@ -296,6 +320,9 @@ class UI {
     }
     const m = g.xpMult();
     if (m > 1) this.body.appendChild(this.h('p', 'muted', `Bonus esperienza dalla base: +${Math.round((m - 1) * 100)}%`));
+    const D = g.danger();
+    this.body.appendChild(this.h('p', 'muted',
+      `Pericolo: ${D}. Cresce con i tuoi livelli: nemici più forti e più numerosi fuori dalla zona sicura (il cerchio tratteggiato attorno al magazzino).`));
   }
 
   renderMenu() {
@@ -305,7 +332,11 @@ class UI {
       'Appoggia il dito ovunque: compare un joystick, spostalo per camminare. ' +
       'Vicino a una risorsa raccogli da solo e i pezzi si impilano sulla schiena. ' +
       'Passa sul magazzino per scaricarli, sui cantieri per costruire. ' +
-      'Nelle botteghe crei gli attrezzi.'));
+      'Nelle botteghe crei gli attrezzi. Fuori dal cerchio attorno al magazzino ci sono i nemici: ' +
+      'attacchi da solo quelli vicini. Se vieni sconfitto perdi la pila.'));
+    this.body.appendChild(this.h('p', 'muted',
+      `Controller: ${this.padConnected ? 'collegato' : 'non rilevato'}. Levetta sinistra o croce: muoversi. ` +
+      'A: usa bottega / conferma. B: chiudi. X: Ricette. Y: Magazzino. Select: Abilità. Start: Menu.'));
     this.body.appendChild(this.h('p', 'muted', `Isola n. ${g.world.seed}. Il gioco si salva da solo.`));
     const btn = this.h('button', 'btn danger wide', this.resetArmed ? 'Tocca ancora per confermare' : 'Nuova isola (cancella i progressi)');
     btn.addEventListener('click', () => {

@@ -18,6 +18,9 @@ Survival 2D vista dall'alto, pensato per iPhone (12 mini) come web app. Niente p
 - **Abilità**: Raccoglitore, Taglialegna, Minatore, Forza, Artigiano, Esploratore. Più le usi, più crescono.
 - **Ricette**: si imparano con la pratica. Il menu *Ricette* dice dove si fanno e, in *Da scoprire*, come sbloccarle.
 - **Base**: rifugio e totem danno più esperienza.
+- **Nemici**: il cerchio tratteggiato attorno al magazzino è la zona sicura. Fuori ci sono lupi, cinghiali e golem. Attacchi da solo quelli vicini. Il **pericolo** è la somma dei tuoi livelli: più cresci, più i nemici sono forti e numerosi. Più ti allontani dalla base, più sono forti. Se vieni sconfitto perdi la pila e riappari al magazzino.
+- **Armi**: clava (ceppo), lancia di pietra (falegnameria), spada di ferro (forgia). L'abilità **Guerriero** aumenta danni e vita.
+- **Controller**: levetta sinistra o croce per muoverti, A usa la bottega e conferma, B chiude, X Ricette, Y Magazzino, Select Abilità, Start Menu.
 - Il gioco si salva da solo nel browser.
 
 ## Installare sull'iPhone
@@ -43,6 +46,7 @@ Poi apri `http://localhost:8000`.
 | `js/data.js` | Oggetti, risorse, abilità, strutture, ricette |
 | `js/world.js` | Generazione dell'isola |
 | `js/game.js` | Logica, scena, salvataggio |
+| `js/enemies.js` | Nemici e combattimento |
 | `js/draw.js` | Disegno di risorse, strutture, personaggio, pila |
 | `js/ui.js` | Pannelli e notifiche |
 | `js/main.js` | Input touch, ciclo di gioco |

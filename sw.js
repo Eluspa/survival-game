@@ -1,5 +1,5 @@
 // Cache per giocare offline. Cambia VERSION a ogni rilascio per aggiornare i file.
-const VERSION = 'isola-v3';
+const VERSION = 'isola-v4';
 const FILES = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const FILES = [
   './js/world.js',
   './js/draw.js',
   './js/game.js',
+  './js/enemies.js',
   './js/ui.js',
   './js/main.js',
   './icons/icon-180.png',

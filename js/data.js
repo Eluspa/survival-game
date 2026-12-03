@@ -27,7 +27,10 @@ const ITEM_COLORS = {
 const TOOL_NAMES = {
   ascia:   ['Mani', 'Ascia rudimentale', 'Ascia di pietra', 'Ascia di ferro'],
   piccone: ['Mani', 'Piccone rudimentale', 'Piccone di pietra', 'Piccone di ferro'],
+  arma:    ['Pugni', 'Clava', 'Lancia di pietra', 'Spada di ferro'],
 };
+// Danno di base per livello di arma.
+const WEAPON_DMG = [4, 8, 13, 22];
 
 // Risorse sulla mappa.
 // tool/tier: attrezzo e livello minimo richiesto (null = a mani nude).
@@ -59,6 +62,7 @@ const SKILLS = {
   raccolta:  { name: 'Raccoglitore', desc: 'Rami, sassi, erba: più veloce e più resa.' },
   taglio:    { name: 'Taglialegna',  desc: 'Alberi: più veloce e più resa.' },
   miniera:   { name: 'Minatore',     desc: 'Rocce e vene: più veloce e più resa.' },
+  guerriero: { name: 'Guerriero',    desc: 'Combattere: più danni e più vita.' },
   forza:     { name: 'Forza',        desc: 'Portare e scaricare pezzi: la pila contiene di più.' },
   artigiano: { name: 'Artigiano',    desc: 'Botteghe e cantieri: risparmi materiali, impari ricette.' },
   esplora:   { name: 'Esploratore',  desc: 'Camminare: ti muovi più veloce.' },
@@ -91,6 +95,20 @@ const STRUCTS = {
 
 const STATION_REACH = 46;
 
+// ---------- Nemici ----------
+// Zona sicura attorno al magazzino (in tessere). Fuori ci sono i nemici.
+const SAFE_RADIUS = 9;
+// Statistiche al livello 1. Crescono con il livello del nemico.
+const ENEMIES = {
+  lupo:      { name: 'Lupo',      hp: 20, dmg: 5,  speed: 95, r: 9,  xp: 6,  minDanger: 0 },
+  cinghiale: { name: 'Cinghiale', hp: 36, dmg: 8,  speed: 75, r: 11, xp: 10, minDanger: 6, charge: 175 },
+  golem:     { name: 'Golem',     hp: 80, dmg: 14, speed: 48, r: 13, xp: 22, minDanger: 12 },
+};
+const PLAYER_HP_BASE = 50;
+const PLAYER_HP_PER_LEVEL = 10;
+const ATTACK_RANGE = 34;
+const ATTACK_COOLDOWN = 0.6;
+
 // Ricette.
 // out: { item, qty } | { tool, tier } | { upgrade } | { struct }.
 // station: bottega dove si crea. Le strutture ({ struct }) diventano cantieri sulla mappa.
@@ -106,6 +124,9 @@ const RECIPES = [
   { id: 'piccone1', name: TOOL_NAMES.piccone[1], station: 'ceppo', out: { tool: 'piccone', tier: 1 },
     cost: { ramo: 3, sasso: 3, fibra: 2 }, xp: 6, desc: 'Spacca le rocce.',
     learn: s => s.got.sasso >= 4, learnText: 'Raccogli 4 sassi' },
+  { id: 'clava', name: TOOL_NAMES.arma[1], station: 'ceppo', out: { tool: 'arma', tier: 1 },
+    cost: { legno: 3, ramo: 2, fibra: 2 }, xp: 6, desc: `Arma: danno ${WEAPON_DMG[1]}.`,
+    learn: s => s.got.legno >= 3, learnText: 'Raccogli 3 legni' },
   { id: 'gerla', name: UPGRADES.gerla.name, station: 'ceppo', out: { upgrade: 'gerla' },
     cost: { fibra: 10, ramo: 6 }, xp: 8, desc: `Pila +${UPGRADES.gerla.bonus} pezzi.`,
     learn: s => s.level('forza') >= 2, learnText: 'Forza livello 2' },
@@ -145,6 +166,9 @@ const RECIPES = [
   { id: 'piccone2', name: TOOL_NAMES.piccone[2], station: 'falegnameria', out: { tool: 'piccone', tier: 2 },
     cost: { manico: 1, pietra: 4, corda: 2 }, xp: 12, desc: 'Estrae carbone e ferro.',
     learn: s => s.level('miniera') >= 3, learnText: 'Minatore livello 3' },
+  { id: 'lancia', name: TOOL_NAMES.arma[2], station: 'falegnameria', out: { tool: 'arma', tier: 2 },
+    cost: { manico: 1, pietra: 3, corda: 2 }, xp: 12, desc: `Arma: danno ${WEAPON_DMG[2]}.`,
+    learn: s => s.level('guerriero') >= 3, learnText: 'Guerriero livello 3' },
   { id: 'cesta', name: UPGRADES.cesta.name, station: 'falegnameria', out: { upgrade: 'cesta' },
     cost: { legno: 8, corda: 4 }, xp: 12, desc: `Pila +${UPGRADES.cesta.bonus} pezzi.`,
     learn: s => s.level('forza') >= 4, learnText: 'Forza livello 4' },
@@ -161,4 +185,7 @@ const RECIPES = [
   { id: 'piccone3', name: TOOL_NAMES.piccone[3], station: 'forgia', out: { tool: 'piccone', tier: 3 },
     cost: { manico: 1, lingotto: 4 }, xp: 20, desc: "Estrae l'oro.",
     learn: s => s.has('forgia'), learnText: 'Costruisci la forgia' },
+  { id: 'spada', name: TOOL_NAMES.arma[3], station: 'forgia', out: { tool: 'arma', tier: 3 },
+    cost: { manico: 1, lingotto: 3, corda: 1 }, xp: 20, desc: `Arma: danno ${WEAPON_DMG[3]}.`,
+    learn: s => s.has('forgia') && s.level('guerriero') >= 4, learnText: 'Forgia e Guerriero livello 4' },
 ];

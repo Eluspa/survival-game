@@ -25,7 +25,7 @@ class Game {
     this.player = { x: sp.x * TILE + TILE / 2, y: sp.y * TILE + TILE / 2, fx: 0, fy: 1, step: 0, moving: false };
     this.store = {};   // magazzino
     this.back = {};    // pila sulla schiena
-    this.tools = { ascia: 0, piccone: 0 };
+    this.tools = { ascia: 0, piccone: 0, arma: 0 };
     this.xp = {};
     for (const k in SKILLS) this.xp[k] = 0;
     this.got = {};
@@ -43,9 +43,18 @@ class Game {
     this.nearStation = null;
     this.xferTimer = 0;
     this.time = 0;
+    this.enemies = [];
+    this.hp = null;
+    this.lastHurt = -99;
+    this.attackCd = 0;
+    this.spawnTimer = 3;
+    this.wasSafe = true;
+    this.swing = null;
+    this.hurtFlash = 0;
     this.ui = { toast() {}, refresh() {} };
     if (saved) this.applySave(saved);
     if (!this.has('magazzino')) this.setupBase();
+    if (this.hp === null || !(this.hp > 0)) this.hp = this.maxHp();
   }
 
   // ---------- Stato derivato ----------
@@ -318,6 +327,9 @@ class Game {
       }
     }
 
+    // Nemici (in pausa mentre un pannello è aperto).
+    if (!input.paused) this.updateEnemies(dt);
+
     // Raccolta automatica della risorsa più vicina.
     const now = Date.now();
     const ptx = Math.floor(p.x / TILE), pty = Math.floor(p.y / TILE);
@@ -427,6 +439,14 @@ class Game {
     for (const k in this.store) storeTotal += this.store[k];
     for (const s of this.structs) if (STRUCTS[s.t].pad) drawPad(ctx, s, storeTotal);
     for (const s of this.sites) drawSite(ctx, s, this.time);
+    const magz = this.struct('magazzino');
+    if (magz) { // confine della zona sicura
+      ctx.save();
+      ctx.setLineDash([10, 10]);
+      ctx.strokeStyle = 'rgba(255,255,255,0.28)'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(magz.x, magz.y, SAFE_RADIUS * TILE, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
 
     // Oggetti ordinati per y.
     const now = Date.now();
@@ -439,6 +459,7 @@ class Game {
     for (let i = 0; i < this.structs.length; i++) {
       if (!STRUCTS[this.structs[i].t].pad) draw.push({ y: this.structs[i].y, k: 's', i });
     }
+    for (let i = 0; i < this.enemies.length; i++) draw.push({ y: this.enemies[i].y, k: 'e', i });
     draw.push({ y: p.y, k: 'p' });
     draw.sort((a, b) => a.y - b.y);
     for (const d of draw) {
@@ -446,12 +467,28 @@ class Game {
         const n = this.world.nodes[d.i];
         drawNode(ctx, n, this.nodeAvailable(n, now), this.time);
       } else if (d.k === 's') drawStruct(ctx, this.structs[d.i], this.time);
+      else if (d.k === 'e') drawEnemy(ctx, this.enemies[d.i], this.time);
       else if (p.fy >= -0.3) {
         // La pila sta dietro al personaggio; se cammina verso l'alto la vediamo davanti.
         drawStack(ctx, p, this.back); drawPlayer(ctx, p, this.time);
       } else {
         drawPlayer(ctx, p, this.time); drawStack(ctx, p, this.back);
       }
+    }
+
+    // Colpo dell'attacco.
+    if (this.swing) {
+      const a = this.swing.t / 0.18;
+      ctx.strokeStyle = `rgba(255,255,255,${a})`; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(this.swing.x, this.swing.y - 6, 16 * (1.4 - a * 0.4), -0.9, 0.9); ctx.stroke();
+    }
+    // Vita del giocatore quando non è piena.
+    const maxHp = this.maxHp();
+    if (this.hp < maxHp) {
+      const top = p.y + 12;
+      ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(p.x - 16, top, 32, 5);
+      ctx.fillStyle = this.hp / maxHp > 0.35 ? '#7cc36e' : '#e07a5f';
+      ctx.fillRect(p.x - 16, top, 32 * Math.max(0, this.hp / maxHp), 5);
     }
 
     // Etichette sopra a tutto.
@@ -484,10 +521,22 @@ class Game {
       const a = 1 - f.t / 1.4;
       ctx.fillStyle = `rgba(0,0,0,${0.5 * a})`;
       ctx.fillText(f.text, f.x + 1, f.y - f.t * 24 + 1);
-      ctx.fillStyle = `rgba(255,255,255,${a})`;
+      ctx.fillStyle = f.color || '#ffffff';
+      ctx.globalAlpha = a;
       ctx.fillText(f.text, f.x, f.y - f.t * 24);
+      ctx.globalAlpha = 1;
     }
     ctx.restore();
+
+    // Bordo rosso quando vieni colpito o hai poca vita.
+    const low = 1 - this.hp / maxHp;
+    const red = Math.max(this.hurtFlash * 2, low > 0.6 ? (low - 0.6) * 1.5 : 0);
+    if (red > 0) {
+      const g = ctx.createRadialGradient(vw / 2, vh / 2, Math.min(vw, vh) * 0.35, vw / 2, vh / 2, Math.max(vw, vh) * 0.7);
+      g.addColorStop(0, 'rgba(200,30,20,0)');
+      g.addColorStop(1, `rgba(200,30,20,${Math.min(0.55, red)})`);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, vw, vh);
+    }
 
     // Freccia verso il magazzino quando è fuori schermo e porti qualcosa.
     const mag = this.struct('magazzino');
@@ -517,7 +566,7 @@ class Game {
       px: this.player.x, py: this.player.y,
       store: this.store, back: this.back, tools: this.tools, xp: this.xp, got: this.got,
       learned: [...this.learned], upgrades: [...this.upgrades], newRecipes: this.newRecipes,
-      structs: this.structs, sites: this.sites, walked: this.walked, depleted,
+      structs: this.structs, sites: this.sites, walked: this.walked, depleted, hp: this.hp,
     };
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(data)); } catch (e) { /* memoria piena o privata */ }
   }
@@ -530,6 +579,7 @@ class Game {
     this.learned = new Set((d.learned || []).filter(id => ids.has(id)));
     this.newRecipes = d.newRecipes || 0;
     this.walked = d.walked || 0;
+    if (typeof d.hp === 'number') this.hp = d.hp;
     if (d.v === 1) {
       // Versione 1: lo zaino diventa il magazzino, il banco diventa la falegnameria.
       this.store = { ...(d.inv || {}) };
