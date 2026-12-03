@@ -20,6 +20,14 @@ Object.assign(Game.prototype, {
       report: null,              // riepilogo dell'ultima notte, da mostrare
       ended: null,               // finale, quando sei partito
     }, saved || {});
+    const st = this.story;
+    // Salvataggi vecchi: aggiungi i campi nuovi senza perdere quelli esistenti.
+    st.stats = Object.assign({ robbed: 0, helped: 0, sentAway: 0, skippedMeals: 0, mealsGiven: 0,
+      rescued: 0, deaths: 0, banished: 0, defended: 0 }, st.stats);
+    st.pastLives = st.pastLives || [];   // vite precedenti: { day, cause }
+    st.judge = st.judge || [];           // alleati scoperti a rubare, da giudicare
+    st.downed = st.downed || null;       // svenimento in corso
+    for (const n of st.npcs) if (typeof n.hp !== 'number') n.hp = NPC_HP;
     this.npcWalk = 0;
   },
 
@@ -52,7 +60,7 @@ Object.assign(Game.prototype, {
 
   // ---------- Ciclo del giorno ----------
   updateStory(dt) {
-    if (this.story.ended) return;
+    if (this.story.ended || this.story.downed) return;
     const st = this.story;
     st.dayT += dt;
     if (st.dayT >= DAY_LENGTH) {
@@ -122,7 +130,19 @@ Object.assign(Game.prototype, {
         if (p.health <= 0) this.npcDies(p, 'di fame, al campo', lines);
       }
     }
-    if (st.hungerDays) lines.push(`Sei debole per la fame da ${st.hungerDays} giorn${st.hungerDays === 1 ? 'o' : 'i'}: ti muovi e raccogli più piano.`);
+    if (st.hungerDays >= HUNGER_FAINT_DAYS) lines.push(`Non mangi da ${st.hungerDays} giorni: crolli a terra.`);
+    else if (st.hungerDays) lines.push(`Sei debole per la fame da ${st.hungerDays} giorn${st.hungerDays === 1 ? 'o' : 'i'}: ti muovi e raccogli più piano.`);
+
+    // 2b. Regole del campo: un alleato tentato prende dalla scorta comune e viene scoperto.
+    for (const n of this.allies()) {
+      const tempted = (n.trait === 'opportunista' && n.trust < 10) || (n.hungry > 0 && n.trust < 0);
+      if (!tempted || Math.random() >= ALLY_THEFT_CHANCE || this.foodUnits() <= 0) continue;
+      const took = this.takeFood(Math.min(4, this.foodUnits()));
+      n.food += took;
+      n.stole = (n.stole || 0) + took;
+      if (!st.judge.includes(n.id)) st.judge.push(n.id);
+      lines.push(`${n.name} è stat${o(n)} vist${o(n)} prendere ${plural(took, 'razione', 'razioni')} dalla scorta comune.`);
+    }
 
     // 3. Chi vive da solo.
     for (const n of st.npcs) {
@@ -134,16 +154,38 @@ Object.assign(Game.prototype, {
         if (n.health <= 0) { this.npcDies(n, 'di fame, da solo', lines); continue; }
         lines.push(`${n.name} non ha più cibo.`);
         // Chi si fida ancora viene a chiedere aiuto.
-        if (n.state === 'solo' && n.trust > -30 && !n.asking) { n.asking = true; n.state = 'waiting'; this.sendToBase(n); }
+        if (n.state === 'solo' && n.trust > -30 && !n.asking && !n.banned) { n.asking = true; n.state = 'waiting'; this.sendToBase(n); }
       } else n.health = Math.min(NPC_HEALTH, n.health + (n.food > 0 ? 1 : 0));
       // Furti: chi è stato derubato, o l'opportunista affamato, prende dal magazzino.
       const thief = n.state === 'hostile' || (n.trait === 'opportunista' && n.food < 2 && n.trust < 0);
-      if (thief && Math.random() < 0.5 && this.foodUnits() > 0) {
+      if (thief && !n.banned && Math.random() < 0.5 && this.foodUnits() > 0) {
         const took = this.takeFood(Math.min(6, this.foodUnits()));
         n.food += took;
         n.stole = (n.stole || 0) + took;
         lines.push(`Di notte qualcuno ha preso ${plural(took, 'razione', 'razioni')} dal magazzino.`);
       }
+    }
+
+    // 3b. Pericoli della notte per chi vive fuori dalla zona sicura.
+    for (const n of st.npcs) {
+      if (n.state !== 'solo' && n.state !== 'hostile') continue;
+      if (Math.random() < NIGHT_ANIMAL_RISK * (famine ? 2 : 1)) {
+        n.health--; n.hp = Math.max(1, Math.round(n.hp / 2));
+        if (n.health <= 0) this.npcDies(n, 'per l\'attacco degli animali, di notte', lines);
+        else lines.push(`Di notte gli animali hanno attaccato il campo di ${n.name}: è ferit${o(n)}.`);
+      }
+    }
+    for (const h of st.npcs) {
+      if (h.state !== 'hostile' || h.food >= RATION_PER_PERSON || Math.random() >= ASSAULT_CHANCE) continue;
+      const prey = st.npcs.filter(v => (v.state === 'solo' || v.state === 'waiting') && v.food > 0);
+      if (!prey.length) continue;
+      const v = prey[Math.floor(Math.random() * prey.length)];
+      const took = v.food; v.food = 0; h.food += took;
+      if (Math.random() < 0.5) {
+        v.health--;
+        if (v.health <= 0) { this.npcDies(v, `per l'aggressione di ${h.name}`, lines); continue; }
+      }
+      lines.push(`${h.name} ha aggredito ${v.name} e ${o(v) === 'a' ? 'le' : 'gli'} ha preso ${plural(took, 'razione', 'razioni')}.`);
     }
 
     // 4. Alleati che perdono fiducia se ne vanno.
@@ -164,6 +206,7 @@ Object.assign(Game.prototype, {
     st.report = { day: st.day - 1, lines };
     this.checkLearn();
     this.ui.showReport && this.ui.showReport();
+    if (st.hungerDays >= HUNGER_FAINT_DAYS) this.faint('fame');
     this.save();
   },
 
@@ -172,6 +215,173 @@ Object.assign(Game.prototype, {
     n.cause = cause;
     n.deathDay = this.story.day;
     lines.push(`${n.name} è mort${o(n)} ${cause}.`);
+  },
+
+  // ---------- Svenimento, morte, nuova vita ----------
+  // Cosa fa un naufrago che ti trova a terra. Dipende da come l'hai trattato.
+  downedDecision(n) {
+    if (n.state === 'hostile') return 'ruba';
+    if (n.state === 'ally') return n.trust >= -10 ? 'salva' : n.trust < -30 ? 'ruba' : 'ignora';
+    if (n.trait === 'opportunista' && n.trust < 15) return 'ruba';
+    if (n.trust >= 10 || (n.trait === 'fiducioso' && n.trust >= 0)) return 'salva';
+    if (n.trust < -20) return 'ruba';
+    return 'ignora';
+  },
+
+  faint(cause) {
+    const st = this.story;
+    if (st.downed || st.ended) return;
+    const p = this.player, lines = [];
+    this.enemies = [];
+    this.gather = { node: -1, progress: 0 };
+    this.hp = 0;
+    lines.push(cause === 'fame' ? 'Perdi i sensi per la fame.' : 'Perdi i sensi per le ferite.');
+    // Ti può trovare chi è al campo o chi è abbastanza vicino.
+    const dist = n => Math.hypot(n.x - p.x, n.y - p.y) / TILE;
+    const cands = this.aliveNpcs()
+      .filter(n => n.state === 'ally' || dist(n) <= DOWNED_RADIUS)
+      .sort((a, b) => dist(a) - dist(b));
+    if (!cands.length) lines.push('Nessuno passa di lì.');
+    let saver = null;
+    for (const n of cands) {
+      const d = this.downedDecision(n);
+      if (d === 'salva') {
+        if (cause === 'fame') {
+          // Per rimetterti in piedi servono 2 razioni: l'alleato le prende dalla scorta, gli altri dalle loro.
+          const has = n.state === 'ally' ? this.foodUnits() : n.food;
+          if (has < RATION_PER_PERSON) { lines.push(`${n.name} vorrebbe aiutarti, ma non c'è cibo da darti.`); continue; }
+          if (n.state === 'ally') this.takeFood(RATION_PER_PERSON); else n.food -= RATION_PER_PERSON;
+          lines.push(`${n.name} ti trova, ti dà da mangiare e resta con te finché non riapri gli occhi.`);
+        } else lines.push(`${n.name} ti trova, ti fascia le ferite e ti riporta al campo.`);
+        n.savedYou = true;
+        st.stats.rescued++;
+        saver = n;
+        break;
+      }
+      if (d === 'ruba') {
+        const got = [];
+        for (const k in this.back) {
+          if (!this.back[k]) continue;
+          if (FOOD_VALUE[k]) n.food += this.back[k] * FOOD_VALUE[k];
+          else n.items[k] = (n.items[k] || 0) + this.back[k];
+          got.push(`${this.back[k]} ${ITEMS[k].name.toLowerCase()}`);
+        }
+        this.back = {};
+        let food = 0;
+        if (n.state === 'ally') { // un alleato che ti deruba prende anche dalla scorta e se ne va
+          food = this.takeFood(Math.min(ROB_FOOD, this.foodUnits()));
+          n.food += food; n.state = 'solo'; this.makeCamp(n);
+        }
+        const what = [...got, ...(food ? [plural(food, 'razione', 'razioni') + ' dal magazzino'] : [])];
+        lines.push(what.length
+          ? `${n.name} ti trova e ti prende ${what.join(', ')}${food ? ', poi lascia il campo' : ''}.`
+          : `${n.name} ti fruga addosso, non trova niente e se ne va.`);
+        continue;
+      }
+      lines.push(`${n.name} ti vede a terra e tira dritto.`);
+    }
+    if (!saver && cands.length) lines.push('Nessuno ti ha salvato.');
+    st.downed = { cause, lines, saved: !!saver, saverId: saver ? saver.id : null, day: st.day };
+    this.save();
+  },
+
+  // Qualcuno ti ha salvato: riapri gli occhi al magazzino.
+  wakeUp() {
+    const st = this.story;
+    if (!st.downed || !st.downed.saved) return;
+    if (st.downed.cause === 'fame') st.hungerDays = 0;
+    st.downed = null;
+    this.hp = Math.round(this.maxHp() * WAKE_HP);
+    this.lastHurt = this.time;
+    const mag = this.struct('magazzino');
+    if (mag) { this.player.x = mag.x; this.player.y = mag.y + 28; }
+    this.ui.refresh();
+    this.save();
+  },
+
+  // Nessuno ti ha salvato: muori. Arriva un nuovo naufrago sulla stessa isola.
+  // Le costruzioni restano; abilità, attrezzi e ricette no. Gli altri non ti conoscono.
+  newLife() {
+    const st = this.story;
+    if (!st.downed || st.downed.saved) return;
+    st.pastLives.push({ day: st.day, cause: st.downed.cause });
+    st.stats.deaths++;
+    st.downed = null;
+    // Gli alleati restano senza capo: si dividono la scorta e vanno per conto loro.
+    const allies = this.allies();
+    if (allies.length) {
+      const share = Math.floor(this.foodUnits() / allies.length);
+      this.takeFood(share * allies.length);
+      for (const n of allies) { n.state = 'solo'; n.food += share; this.makeCamp(n); }
+    }
+    for (const n of this.aliveNpcs()) {
+      n.trust = NPC_TRAITS[n.trait].startTrust;
+      n.robbed = false; n.savedYou = false; n.banned = false; n.asking = false;
+      if (n.state === 'hostile') n.state = 'solo';
+    }
+    st.judge = [];
+    st.reputation = 0;
+    st.hungerDays = 0;
+    // Tu: da capo.
+    for (const k in SKILLS) this.xp[k] = 0;
+    for (const k in ITEMS) this.got[k] = 0;
+    this.tools = { ascia: 0, piccone: 0, arma: 0 };
+    this.learned = new Set();
+    this.upgrades = new Set();
+    this.newRecipes = 0;
+    this.back = {};
+    this.enemies = [];
+    this.hp = this.maxHp();
+    const shore = this.findShore(10, 26) || this.struct('magazzino');
+    if (shore) { this.player.x = shore.x; this.player.y = shore.y; }
+    this.checkLearn();
+    this.ui.toast('Un nuovo naufrago approda sull\'isola. Qui nessuno ti conosce.', 'level');
+    this.ui.refresh();
+    this.save();
+  },
+
+  // ---------- Regole del campo ----------
+  judge(n, verdict) {
+    const st = this.story;
+    st.judge = st.judge.filter(id => id !== n.id);
+    if (verdict === 'perdona') {
+      n.trust += 10; st.reputation += 2;
+      return `Perdoni ${n.name}.`;
+    }
+    this.banish(n);
+    return `${n.name} è bandit${o(n)} dal campo.`;
+  },
+  banish(n) {
+    const st = this.story;
+    n.state = 'solo'; n.banned = true; n.trust -= 40; n.asking = false;
+    st.stats.banished++;
+    for (const a of this.allies()) a.trust += 3; // le regole valgono per tutti
+    st.judge = st.judge.filter(id => id !== n.id);
+    this.makeCamp(n);
+  },
+
+  // ---------- Naufraghi attaccati dagli animali ----------
+  // Naufrago esposto (fuori dalla zona sicura) vicino al nemico.
+  npcPrey(e) {
+    let best = null, bd = Infinity;
+    for (const n of this.aliveNpcs()) {
+      if (this.inSafeZone(n.x, n.y)) continue;
+      const d = Math.hypot(n.x - e.x, n.y - e.y) / TILE;
+      if (d < (e.tgt === n.id ? 8 : 5) && d < bd) { bd = d; best = n; }
+    }
+    return best;
+  },
+  npcHurt(n, dmg, e) {
+    n.hp -= dmg;
+    n.lastHurt = this.time;
+    e.lastPrey = n.id; // se lo uccidi tu, il naufrago te ne è grato
+    this.floaters.push({ x: n.x, y: n.y - 30, text: `-${dmg}`, t: 0, color: '#ff8a7a' });
+    if (n.hp <= 0) {
+      const lines = [];
+      this.npcDies(n, `per l'attacco di un ${ENEMIES[e.type].name.toLowerCase()}`, lines);
+      this.ui.toast(lines[0], 'level');
+      e.tgt = null; e.state = 'wander';
+    }
   },
 
   // ---------- Naufraghi ----------
@@ -245,8 +455,14 @@ Object.assign(Game.prototype, {
         const rad = n.state === 'ally' ? 3 * TILE : 1.5 * TILE;
         for (let k = 0; k < 6; k++) {
           const tx = cx + (Math.random() - 0.5) * 2 * rad, ty = cy + (Math.random() - 0.5) * 2 * rad;
-          if (isWalkableTile(tileAt(this.world, tx, ty))) { n.tx = tx; n.ty = ty; break; }
+          if (!isWalkableTile(tileAt(this.world, tx, ty))) continue;
+          if (n.banned && this.inSafeZone(tx, ty)) continue; // chi è bandito non entra
+          n.tx = tx; n.ty = ty; break;
         }
+      }
+      // Vita: torna piano piano, subito nella zona sicura.
+      if (n.hp < NPC_HP && (this.inSafeZone(n.x, n.y) || this.time - (n.lastHurt || -99) > 5)) {
+        n.hp = Math.min(NPC_HP, n.hp + (this.inSafeZone(n.x, n.y) ? 6 : 1) * dt);
       }
       const dx = n.tx - n.x, dy = n.ty - n.y, d = Math.hypot(dx, dy);
       if (d > 3) {
@@ -280,6 +496,10 @@ Object.assign(Game.prototype, {
       out.push({ id: 'dona', label: `Da${gli} ${give} razioni e lascia${lo} andare`, note: `Scorta: ${food} razioni.`, disabled: food < give });
       out.push({ id: 'manda', label: `Manda${lo} via a mani vuote` });
       out.push({ id: 'ruba', label: 'Prendi quello che ha', note: `Ha con sé ${n.food} razioni e qualche materiale.` });
+    } else if (n.state === 'solo' && n.banned) {
+      out.push({ id: 'revoca', label: 'Revoca il bando', note: 'Potrà di nuovo entrare nella zona sicura.' });
+      out.push({ id: 'dona', label: `Porta ${give} razioni`, note: `Scorta: ${food} razioni.`, disabled: food < give });
+      out.push({ id: 'ruba', label: 'Prendi le sue scorte', note: `Ha ${n.food} razioni e qualche materiale.` });
     } else if (n.state === 'solo') {
       out.push({ id: 'proponi', label: 'Proponi di unirsi al campo' });
       out.push({ id: 'dona', label: `Porta ${give} razioni`, note: `Scorta: ${food} razioni.`, disabled: food < give });
@@ -288,7 +508,11 @@ Object.assign(Game.prototype, {
       out.push({ id: 'pace', label: 'Prova a fare pace: lasciagli 6 razioni', note: `Scorta: ${food} razioni.`, disabled: food < 6 });
     } else if (n.state === 'ally') {
       for (const [k, r] of Object.entries(ROLES)) out.push({ id: 'ruolo:' + k, label: r.name, selected: n.role === k });
+      if (st.judge.includes(n.id)) {
+        out.push({ id: 'perdona', label: `Perdona${lo}`, note: `Ha preso cibo dalla scorta comune.` });
+      }
       out.push({ id: 'allontana', label: `Allontana${lo} dal campo`, note: 'Una bocca in meno a cena.' });
+      out.push({ id: 'bandisci', label: `Bandisci${lo} dal campo`, note: 'Non potrà più entrare nella zona sicura. Gli altri vedono che le regole valgono per tutti.' });
     }
     return out;
   },
@@ -296,10 +520,11 @@ Object.assign(Game.prototype, {
     const hungry = n.food <= 0 || n.hungry > 0;
     switch (n.state) {
       case 'waiting': return n.robbed ? '«…»' : hungry ? '«Non mangio da giorni. Ti prego.»' : '«Ho perso tutto in mare. Posso restare con voi?»';
-      case 'solo': return n.trait === 'diffidente' ? '«Me la cavo da solo. Cosa vuoi?»' : n.trait === 'opportunista' ? '«Bel magazzino, il tuo.»' : '«Tiro avanti.»';
+      case 'solo': if (n.banned) return '«Al campo non mi volete. Va bene.»';
+        return n.trait === 'diffidente' ? '«Me la cavo da solo. Cosa vuoi?»' : n.trait === 'opportunista' ? '«Bel magazzino, il tuo.»' : '«Tiro avanti.»';
       case 'hostile': return '«Ancora tu?»';
       case 'ally': {
-        const mood = n.trust > 40 ? 'Si fida di te.' : n.trust > 0 ? 'È tranquillo.' : n.trust > -25 ? 'È teso.' : 'Ti guarda con sospetto.';
+        const mood = n.savedYou && n.trust > 0 ? 'Ti ha salvato la vita.' : n.trust > 40 ? 'Si fida di te.' : n.trust > 0 ? 'È tranquillo.' : n.trust > -25 ? 'È teso.' : 'Ti guarda con sospetto.';
         return `${mood} ${n.hungry ? 'Ha fame.' : ''}`;
       }
     }
@@ -352,6 +577,11 @@ Object.assign(Game.prototype, {
       this.takeFood(6); n.food += 6; n.trust += 40; st.stats.mealsGiven += 6;
       if (n.trust > -10) { n.state = 'solo'; msg = `${n.name} prende il cibo. Per ora non ti considera più un nemico.`; }
       else msg = `${n.name} prende il cibo senza dire niente.`;
+    } else if (id === 'perdona' || id === 'bandisci') {
+      msg = this.judge(n, id);
+    } else if (id === 'revoca') {
+      n.banned = false; n.trust += 10;
+      msg = `${n.name} può tornare nella zona sicura.`;
     } else if (id.startsWith('ruolo:')) {
       n.role = id.slice(6);
       msg = `${n.name}: ${ROLES[n.role].name.toLowerCase()}.`;
@@ -403,6 +633,12 @@ Object.assign(Game.prototype, {
       L.push(`${n.name} resta sull'isola: ${why}, ${food}.`);
     }
     for (const n of dead) L.push(`${n.name} è mort${o(n)} ${n.cause} il giorno ${n.deathDay}.`);
+    for (const v of st.pastLives) L.push(`Prima di te, un altro naufrago è morto su quest'isola il giorno ${v.day}, ${v.cause === 'fame' ? 'di fame' : 'per le ferite'}. Eri tu.`);
+    const savers = st.npcs.filter(n => n.savedYou).map(n => n.name);
+    if (savers.length) L.push(`Ti ${savers.length === 1 ? 'ha' : 'hanno'} salvato la vita: ${savers.join(', ')}.`);
+    const banned = st.npcs.filter(n => n.banned && n.state !== 'dead').map(n => n.name);
+    if (banned.length) L.push(`${plural(banned.length, 'persona bandita', 'persone bandite')} dal campo: ${banned.join(', ')}.`);
+    if (st.stats.defended) L.push(`Hai difeso altri naufraghi dagli animali ${plural(st.stats.defended, 'volta', 'volte')}.`);
     if (st.stats.robbed) L.push(`Hai preso le scorte di qualcun altro ${plural(st.stats.robbed, 'volta', 'volte')}.`);
     if (st.stats.mealsGiven) L.push(`Hai dato ad altri ${plural(st.stats.mealsGiven, 'razione', 'razioni')}.`);
     if (st.stats.skippedMeals) L.push(`Al campo ${st.stats.skippedMeals === 1 ? 'si è saltato 1 pasto' : `si sono saltati ${st.stats.skippedMeals} pasti`}.`);
@@ -436,12 +672,17 @@ function drawNpc(ctx, n, time) {
   circle(ctx, x, y - 13 + bob, 6, n.hungry > 0 ? '#d9b896' : '#f1c7a0');
   ctx.fillStyle = '#2a2a2a';
   ctx.fillRect(x - 2.5 + n.fx * 1.5, y - 14 + bob, 1.6, 2); ctx.fillRect(x + 1.2 + n.fx * 1.5, y - 14 + bob, 1.6, 2);
-  const tag = n.state === 'hostile' ? '#e07a5f' : n.state === 'ally' ? '#7cc36e' : '#f2efe6';
+  const tag = n.state === 'hostile' ? '#e07a5f' : n.state === 'ally' ? '#7cc36e' : n.banned ? '#e9a15f' : '#f2efe6';
   ctx.font = '700 10px -apple-system, system-ui, sans-serif'; ctx.textAlign = 'center';
   ctx.fillStyle = 'rgba(20,24,30,0.6)';
   const w = ctx.measureText(n.name).width + 8;
   ctx.fillRect(x - w / 2, y - 33, w, 13);
   ctx.fillStyle = tag; ctx.fillText(n.name, x, y - 23);
+  if (n.hp < NPC_HP) { // barra vita quando è ferito
+    ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(x - 12, y - 19, 24, 3);
+    ctx.fillStyle = n.hp / NPC_HP > 0.35 ? '#7cc36e' : '#e07a5f';
+    ctx.fillRect(x - 12, y - 19, 24 * Math.max(0, n.hp / NPC_HP), 3);
+  }
   if (n.asking || n.state === 'waiting') { // ha bisogno di parlarti
     const b = Math.sin(time * 4) * 2;
     ctx.fillStyle = '#e9b949';

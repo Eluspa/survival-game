@@ -252,3 +252,17 @@ const BOAT_BASE_SEATS = 2;
 const BOAT_MAX_SEATS = 8;
 const SEAT_COST = { legno: 15, corda: 5 };
 const TRIP_RATIONS = 6;          // razioni a persona per il viaggio
+
+// Svenimento, morte e nuova vita.
+const HUNGER_FAINT_DAYS = 3;     // cene saltate di fila prima di svenire
+const DOWNED_RADIUS = 20;        // tessere: chi è più lontano non ti trova
+const WAKE_HP = 0.4;             // vita al risveglio, frazione del massimo
+const ROB_FOOD = 6;              // razioni che un naufrago ti toglie dal magazzino se ti deruba
+
+// Naufraghi in pericolo.
+const NPC_HP = 30;
+const NPC_DEF_DMG = 3;           // colpo di difesa, uno al secondo
+const NPC_SAVE_TRUST = 15;       // fiducia guadagnata se uccidi l'animale che lo attacca
+const NIGHT_ANIMAL_RISK = 0.1;   // per notte, per chi vive fuori dalla zona sicura
+const ASSAULT_CHANCE = 0.4;      // per notte, ostile affamato che aggredisce qualcuno
+const ALLY_THEFT_CHANCE = 0.15;  // per notte, alleato tentato di rubare dalla scorta

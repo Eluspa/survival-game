@@ -68,6 +68,7 @@ Object.assign(Game.prototype, {
   },
 
   updateEnemies(dt) {
+    if (this.story && this.story.downed) return;
     const p = this.player;
     const D = this.danger();
     const safe = this.inSafeZone(p.x, p.y);
@@ -93,15 +94,24 @@ Object.assign(Game.prototype, {
       const d = Math.hypot(p.x - e.x, p.y - e.y);
       e.hit = Math.max(0, e.hit - dt);
       e.cd -= dt;
-      if (d < 6 * TILE && !safe) e.state = 'chase';
-      else if (d > 10 * TILE || safe) e.state = 'wander';
+      // Bersaglio: tu, se sei vicino e fuori dalla zona sicura; altrimenti un naufrago esposto.
+      const keep = e.state === 'chase' && !e.tgt ? 10 : 6;
+      let prey = null;
+      if (!safe && d < keep * TILE) { e.state = 'chase'; e.tgt = null; }
+      else {
+        prey = this.npcPrey(e);
+        if (prey) { e.state = 'chase'; e.tgt = prey.id; }
+        else { if (e.state === 'chase') e.state = 'wander'; e.tgt = null; }
+      }
+      const tgt = prey || p;
+      const dp = Math.hypot(tgt.x - e.x, tgt.y - e.y);
 
       let tx, ty, speed = def.speed;
       if (e.state === 'chase') {
-        tx = p.x; ty = p.y;
+        tx = tgt.x; ty = tgt.y;
         if (def.charge) { // il cinghiale carica da vicino
           if (e.chargeT > 0) { e.chargeT -= dt; speed = def.charge; }
-          else if (d < 3.5 * TILE && e.cd < -1) { e.chargeT = 0.7; e.cd = 0.5; }
+          else if (dp < 3.5 * TILE && e.cd < -1) { e.chargeT = 0.7; e.cd = 0.5; }
         }
       } else {
         e.wanderT -= dt;
@@ -125,13 +135,23 @@ Object.assign(Game.prototype, {
         if (Math.abs(vx) > 0.01) e.fx = Math.sign(vx);
       }
       // Morso / colpo.
-      if (e.state === 'chase' && d < e.r + PLAYER_R + 12 && e.cd <= 0) {
+      if (e.state === 'chase' && dp < e.r + PLAYER_R + 12 && e.cd <= 0) {
         e.cd = 1.1;
         const dmg = Math.round(def.dmg * (1 + ENEMY_DMG_GROWTH * (e.level - 1)));
+        if (prey) { this.npcHurt(prey, dmg, e); continue; }
         this.hp -= dmg;
         this.lastHurt = this.time;
         this.hurtFlash = 0.25;
         this.floaters.push({ x: p.x, y: p.y - 30, text: `-${dmg}`, t: 0, color: '#ff8a7a' });
+      }
+      // Il naufrago attaccato si difende, debolmente.
+      if (prey && prey.state !== 'dead' && dp < e.r + PLAYER_R + 16) {
+        prey.atkCd = (prey.atkCd || 0) - dt;
+        if (prey.atkCd <= 0) {
+          prey.atkCd = 1;
+          e.hp -= NPC_DEF_DMG; e.hit = 0.15;
+          this.floaters.push({ x: e.x, y: e.y - 22, text: `-${NPC_DEF_DMG}`, t: 0 });
+        }
       }
     }
 
@@ -157,6 +177,13 @@ Object.assign(Game.prototype, {
         const meat = Math.min({ lupo: 1, cinghiale: 2 }[target.type] || 0, this.capacity() - this.backTotal());
         if (meat > 0) { this.back.carne = this.onBack('carne') + meat; this.got.carne = (this.got.carne || 0) + meat; }
         this.ui.toast(`${def.name} liv. ${target.level} sconfitto!${meat > 0 ? ` +${meat} carne` : ''}`);
+        // Hai difeso un naufrago: si fida di più.
+        const saved = target.lastPrey && this.story.npcs.find(n => n.id === target.lastPrey && n.state !== 'dead');
+        if (saved) {
+          saved.trust += NPC_SAVE_TRUST;
+          this.story.stats.defended++;
+          this.ui.toast(`${saved.name}: «Grazie, mi hai salvat${saved.g || 'o'}.»`, 'learn');
+        }
       }
     }
     if (this.swing) { this.swing.t -= dt; if (this.swing.t <= 0) this.swing = null; }
@@ -168,18 +195,10 @@ Object.assign(Game.prototype, {
     if (this.hp <= 0) this.defeat();
   },
 
-  // Sconfitta: perdi la pila e riappari al magazzino.
+  // Sconfitta: svieni. Gli altri decidono cosa fare di te (story.js).
   defeat() {
-    const lost = this.backTotal();
-    this.back = {};
-    this.enemies = [];
-    this.hp = this.maxHp();
-    const mag = this.struct('magazzino');
-    if (mag) { this.player.x = mag.x; this.player.y = mag.y + 28; }
-    this.gather = { node: -1, progress: 0 };
-    this.ui.toast(lost ? `Sei stato sconfitto: hai perso ${lost} pezzi della pila.` : 'Sei stato sconfitto.', 'level');
+    this.faint('ferite');
     this.ui.refresh();
-    this.save();
   },
 });
 

@@ -117,6 +117,7 @@ class UI {
     if (pct !== this.lastPct) { this.lastPct = pct; this.dayEl.style.setProperty('--p', pct + '%'); }
     // Riepilogo della notte o finale in attesa.
     if (!this.isOpen && st.report) this.show('report');
+    if (!this.isOpen && st.downed) this.show('downed');
     if (!this.isOpen && st.ended) this.show('ending');
   }
 
@@ -174,6 +175,8 @@ class UI {
   }
   close() {
     if (this.open === 'ending') return; // dal finale si esce solo tornando al titolo
+    if (this.open === 'downed' && this.game.story.downed) return; // prima scegli cosa fare
+    if (this.open === 'report' && this.game.story.judge.length) return; // prima giudica
     if (this.open === 'report') this.game.story.report = null;
     this.open = null;
     this.panel.classList.add('hidden');
@@ -184,7 +187,7 @@ class UI {
     const fn = {
       inventory: this.renderInventory, craft: this.renderCraft, skills: this.renderSkills,
       menu: this.renderMenu, station: this.renderStation,
-      npc: this.renderNpc, report: this.renderReport, ending: this.renderEnding,
+      npc: this.renderNpc, report: this.renderReport, ending: this.renderEnding, downed: this.renderDowned,
     }[this.open];
     const scroll = this.body.scrollTop;
     this.body.innerHTML = '';
@@ -308,7 +311,7 @@ class UI {
   renderNpc() {
     const g = this.game, n = this.npc;
     this.title.textContent = n.name;
-    const state = { waiting: 'chiede aiuto', solo: 'vive per conto suo', hostile: 'ostile', ally: 'al campo' }[n.state] || '';
+    const state = n.banned ? `bandit${o(n)} dal campo` : { waiting: 'chiede aiuto', solo: 'vive per conto suo', hostile: 'ostile', ally: 'al campo' }[n.state] || '';
     this.body.appendChild(this.h('div', 'muted', `${n.trait === 'fiducioso' ? 'fiducios' + o(n) : NPC_TRAITS[n.trait].name} · ${state} · ${g.npcStatus(n)}`));
     this.body.appendChild(this.h('p', 'say', g.npcSays(n)));
     if (this.npcMsg) this.body.appendChild(this.h('p', 'result', this.npcMsg));
@@ -332,9 +335,47 @@ class UI {
     const r = this.game.story.report;
     this.title.textContent = `Notte del giorno ${r.day}`;
     for (const l of r.lines) this.body.appendChild(this.h('p', 'line', l));
+    // Regole del campo: chi ha rubato dalla scorta comune va giudicato.
+    const g = this.game, st = g.story;
+    for (const id of st.judge) {
+      const n = st.npcs.find(x => x.id === id);
+      if (!n) continue;
+      const card = this.h('div', 'recipe');
+      card.appendChild(this.h('div', 'recipe-name', `Cosa fai con ${n.name}?`));
+      card.appendChild(this.h('div', 'recipe-desc', 'Ha preso cibo dalla scorta comune. Gli altri guardano cosa decidi.'));
+      const row = this.h('div', 'recipe-top');
+      row.style.marginTop = '8px';
+      for (const [v, label] of [['perdona', 'Perdona'], ['bandisci', 'Bandisci']]) {
+        const b = this.h('button', 'btn' + (v === 'bandisci' ? ' danger' : ''), label);
+        b.style.flex = '1';
+        b.addEventListener('click', () => { r.lines.push(g.judge(n, v)); g.save(); this.render(); });
+        row.appendChild(b);
+      }
+      card.appendChild(row);
+      this.body.appendChild(card);
+    }
     const btn = this.h('button', 'btn wide', `Inizia il giorno ${r.day + 1}`);
+    btn.disabled = st.judge.length > 0;
     btn.addEventListener('click', () => this.close());
     this.body.appendChild(btn);
+  }
+
+  // Svenuto: gli altri hanno deciso. Ti rialzi o ricominci.
+  renderDowned() {
+    const g = this.game, d = g.story.downed;
+    if (!d) { this.close(); return; }
+    this.title.textContent = 'Sei a terra';
+    for (const l of d.lines) this.body.appendChild(this.h('p', 'line', l));
+    if (d.saved) {
+      const btn = this.h('button', 'btn wide', 'Riprenditi');
+      btn.addEventListener('click', () => { g.wakeUp(); this.close(); });
+      this.body.appendChild(btn);
+    } else {
+      this.body.appendChild(this.h('p', 'result', 'Non ce la fai. Sull\'isola arriva un nuovo naufrago: le costruzioni restano, ma abilità, attrezzi e ricette ripartono da zero. Gli altri non ti conoscono.'));
+      const btn = this.h('button', 'btn wide danger', 'Ricomincia come nuovo naufrago');
+      btn.addEventListener('click', () => { g.newLife(); this.close(); });
+      this.body.appendChild(btn);
+    }
   }
 
   renderEnding() {
@@ -470,7 +511,7 @@ class UI {
       'Vicino a una risorsa raccogli da solo e i pezzi si impilano sulla schiena. ' +
       'Passa sul magazzino per scaricarli, sui cantieri per costruire. ' +
       'Nelle botteghe crei gli attrezzi. Fuori dal cerchio attorno al magazzino ci sono i nemici: ' +
-      'attacchi da solo quelli vicini. Se vieni sconfitto perdi la pila.'));
+      'attacchi da solo quelli vicini. Se vieni sconfitto svieni: chi ti trova decide se salvarti o derubarti.'));
     this.body.appendChild(this.h('p', 'muted',
       `Controller: ${this.padConnected ? 'collegato' : 'non rilevato'}. Levetta sinistra o croce: muoversi. ` +
       'A: usa bottega / conferma. B: chiudi. X: Ricette. Y: Magazzino. Select: Abilità. Start: Menu.'));
