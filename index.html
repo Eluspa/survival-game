@@ -19,14 +19,16 @@
 
   <div id="hud">
     <div id="topbar">
-      <button class="hud-btn" data-panel="inventory" aria-label="Zaino">Zaino</button>
-      <button class="hud-btn" data-panel="craft" aria-label="Crea">Crea<span id="craft-badge" class="badge hidden"></span></button>
+      <button class="hud-btn" data-panel="inventory" aria-label="Magazzino">Magazzino</button>
+      <button class="hud-btn" data-panel="craft" aria-label="Ricette">Ricette<span id="craft-badge" class="badge hidden"></span></button>
       <button class="hud-btn" data-panel="skills" aria-label="Abilità">Abilità</button>
       <button class="hud-btn small" data-panel="menu" aria-label="Menu">☰</button>
     </div>
     <div id="tools"></div>
     <div id="hint" class="hidden"></div>
     <div id="toasts"></div>
+    <div id="stack-count"></div>
+    <button id="action" class="hidden"></button>
   </div>
 
   <div id="panel" class="hidden">
@@ -41,6 +43,7 @@
 
   <script src="js/data.js"></script>
   <script src="js/world.js"></script>
+  <script src="js/draw.js"></script>
   <script src="js/game.js"></script>
   <script src="js/ui.js"></script>
   <script src="js/main.js"></script>

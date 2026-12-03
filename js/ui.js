@@ -1,11 +1,6 @@
 // Interfaccia HTML sopra il canvas: pannelli, notifiche, icone.
 'use strict';
 
-const ITEM_COLORS = {
-  ramo: '#7a5230', sasso: '#9b978d', fibra: '#5c9e3f', corda: '#c9a86a', legno: '#a07548',
-  pietra: '#7d7a72', carbone: '#2a2a2a', ferro: '#c26b3a', lingotto: '#b8bcc4', oro: '#f2c230',
-};
-
 function itemIcon(item, size = 28) {
   const c = document.createElement('canvas');
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -23,6 +18,7 @@ function itemIcon(item, size = 28) {
       break;
     case 'fibra': g.lineWidth = 2; g.beginPath(); for (let i = 0; i < 5; i++) { g.moveTo(8 + i * 3, 24); g.lineTo(6 + i * 4, 5 + Math.abs(i - 2) * 3); } g.stroke(); break;
     case 'corda': g.lineWidth = 3; g.beginPath(); g.arc(14, 14, 8, 0, Math.PI * 2); g.stroke(); g.beginPath(); g.arc(14, 14, 4, 0, Math.PI * 2); g.stroke(); break;
+    case 'manico': g.lineWidth = 4; g.beginPath(); g.moveTo(6, 22); g.lineTo(22, 6); g.stroke(); break;
     case 'legno': g.fillRect(4, 9, 20, 10); g.fillStyle = '#d4a86e'; g.beginPath(); g.ellipse(23, 14, 3, 5, 0, 0, Math.PI * 2); g.fill(); break;
     case 'carbone': case 'ferro': case 'oro':
       g.fillStyle = '#7d7a72'; g.beginPath(); g.arc(14, 15, 10, 0, Math.PI * 2); g.fill();
@@ -38,7 +34,6 @@ function itemIcon(item, size = 28) {
 
 class UI {
   constructor(game) {
-    this.game = game;
     this.panel = document.getElementById('panel');
     this.title = document.getElementById('panel-title');
     this.body = document.getElementById('panel-body');
@@ -46,12 +41,19 @@ class UI {
     this.hintEl = document.getElementById('hint');
     this.toolsEl = document.getElementById('tools');
     this.badge = document.getElementById('craft-badge');
+    this.stackEl = document.getElementById('stack-count');
+    this.actionEl = document.getElementById('action');
     this.open = null;
     this.lastHint = undefined;
+    this.lastStack = '';
+    this.lastStation = undefined;
     this.resetArmed = false;
 
     document.querySelectorAll('.hud-btn').forEach(b => {
       b.addEventListener('click', () => this.show(b.dataset.panel));
+    });
+    this.actionEl.addEventListener('click', () => {
+      if (this.game.nearStation) this.show('station');
     });
     document.getElementById('panel-close').addEventListener('click', () => this.close());
     this.panel.addEventListener('click', e => { if (e.target === this.panel) this.close(); });
@@ -70,18 +72,35 @@ class UI {
     const el = document.createElement('div');
     el.className = 'toast' + (kind ? ' ' + kind : '');
     el.textContent = text;
-    this.toastsEl.prepend(el);
-    while (this.toastsEl.children.length > 4) this.toastsEl.lastChild.remove();
+    this.toastsEl.appendChild(el);
+    while (this.toastsEl.children.length > 2) this.toastsEl.firstChild.remove();
     setTimeout(() => el.classList.add('fade'), 2600);
     setTimeout(() => el.remove(), 3100);
     this.refresh();
   }
 
-  updateHint(hint) {
-    if (hint === this.lastHint) return;
-    this.lastHint = hint;
-    this.hintEl.textContent = hint || '';
-    this.hintEl.classList.toggle('hidden', !hint);
+  // Chiamata a ogni frame: aggiorna il DOM solo se qualcosa cambia.
+  tick() {
+    const g = this.game;
+    const hint = g.hint;
+    if (hint !== this.lastHint) {
+      this.lastHint = hint;
+      this.hintEl.textContent = hint || '';
+      this.hintEl.classList.toggle('hidden', !hint);
+    }
+    const n = g.backTotal(), cap = g.capacity();
+    const txt = `Pila ${n}/${cap}`;
+    if (txt !== this.lastStack) {
+      this.lastStack = txt;
+      this.stackEl.textContent = txt;
+      this.stackEl.classList.toggle('full', n >= cap);
+    }
+    const st = this.isOpen ? null : g.nearStation;
+    if (st !== this.lastStation) {
+      this.lastStation = st;
+      this.actionEl.textContent = st ? `Usa: ${STRUCTS[st].name}` : '';
+      this.actionEl.classList.toggle('hidden', !st);
+    }
   }
 
   refresh() {
@@ -102,9 +121,11 @@ class UI {
 
   show(name) {
     this.open = name;
+    this.station = name === 'station' ? this.game.nearStation : null;
     this.resetArmed = false;
     if (name === 'craft') this.game.newRecipes = 0;
     this.panel.classList.remove('hidden');
+    this.body.scrollTop = 0;
     this.render();
     this.refresh();
   }
@@ -115,7 +136,10 @@ class UI {
   }
 
   render() {
-    const fn = { inventory: this.renderInventory, craft: this.renderCraft, skills: this.renderSkills, menu: this.renderMenu }[this.open];
+    const fn = {
+      inventory: this.renderInventory, craft: this.renderCraft, skills: this.renderSkills,
+      menu: this.renderMenu, station: this.renderStation,
+    }[this.open];
     const scroll = this.body.scrollTop;
     this.body.innerHTML = '';
     fn.call(this);
@@ -129,70 +153,76 @@ class UI {
     return e;
   }
 
+  itemGrid(counts) {
+    const grid = this.h('div', 'grid');
+    for (const k of Object.keys(ITEMS)) {
+      if (!(counts[k] > 0)) continue;
+      const it = this.h('div', 'item');
+      it.appendChild(itemIcon(k));
+      const col = this.h('div');
+      col.appendChild(this.h('div', 'qty', counts[k]));
+      col.appendChild(this.h('div', 'name', ITEMS[k].name));
+      it.appendChild(col);
+      grid.appendChild(it);
+    }
+    return grid;
+  }
+
   renderInventory() {
     const g = this.game;
-    this.title.textContent = 'Zaino';
-    const items = Object.keys(ITEMS).filter(k => g.count(k) > 0);
-    if (!items.length) {
-      this.body.appendChild(this.h('p', 'muted', 'Vuoto. Usa il joystick per camminare: vicino a rami, sassi ed erba raccogli da solo.'));
-    } else {
-      const grid = this.h('div', 'grid');
-      for (const k of items) {
-        const it = this.h('div', 'item');
-        it.appendChild(itemIcon(k));
-        const col = this.h('div');
-        col.appendChild(this.h('div', 'qty', g.count(k)));
-        col.appendChild(this.h('div', 'name', ITEMS[k].name));
-        it.appendChild(col);
-        grid.appendChild(it);
-      }
-      this.body.appendChild(grid);
-    }
+    this.title.textContent = 'Magazzino';
+    this.body.appendChild(this.h('div', 'section-title', `Sulla schiena: ${g.backTotal()}/${g.capacity()}`));
+    if (g.backTotal()) this.body.appendChild(this.itemGrid(g.back));
+    else this.body.appendChild(this.h('p', 'muted', 'Niente. Avvicinati a rami, sassi ed erba: li raccogli da solo e si impilano sulla schiena.'));
+    this.body.appendChild(this.h('div', 'section-title', 'Nel magazzino'));
+    const any = Object.values(g.store).some(v => v > 0);
+    if (any) this.body.appendChild(this.itemGrid(g.store));
+    else this.body.appendChild(this.h('p', 'muted', 'Vuoto. Passa sopra la pedana del magazzino per scaricare la pila.'));
     this.body.appendChild(this.h('div', 'section-title', 'Attrezzi'));
     for (const t of ['ascia', 'piccone']) {
       this.body.appendChild(this.h('div', 'muted', TOOL_NAMES[t][g.tools[t]] + (g.tools[t] ? '' : ` (nessun ${t})`)));
     }
-    if (g.structs.length) {
+    for (const u of g.upgrades) this.body.appendChild(this.h('div', 'muted', `${UPGRADES[u].name}: pila +${UPGRADES[u].bonus}`));
+    const built = g.structs.filter(s => s.t !== 'magazzino');
+    if (built.length || g.sites.length) {
       this.body.appendChild(this.h('div', 'section-title', 'Base'));
-      const counts = {};
-      for (const s of g.structs) counts[s.t] = (counts[s.t] || 0) + 1;
-      for (const [t, c] of Object.entries(counts)) this.body.appendChild(this.h('div', 'muted', `${STRUCTS[t].name} × ${c}`));
+      for (const s of built) this.body.appendChild(this.h('div', 'muted', STRUCTS[s.t].name));
+      for (const s of g.sites) this.body.appendChild(this.h('div', 'muted', `${STRUCTS[s.t].name}: cantiere aperto`));
       const m = g.xpMult();
       if (m > 1) this.body.appendChild(this.h('div', 'muted', `Bonus esperienza: +${Math.round((m - 1) * 100)}%`));
     }
   }
 
+  costRow(r) {
+    const g = this.game;
+    const cost = this.h('div', 'cost');
+    for (const [item, q] of Object.entries(r.cost)) {
+      const have = g.total(item);
+      cost.appendChild(this.h('span', have >= q ? 'have' : 'miss', `${ITEMS[item].name} ${have}/${q}`));
+    }
+    return cost;
+  }
+
+  // Elenco di tutte le ricette e di dove si fanno. Si crea solo nelle botteghe.
   renderCraft() {
     const g = this.game;
-    this.title.textContent = 'Crea';
+    this.title.textContent = 'Ricette';
+    this.body.appendChild(this.h('p', 'muted',
+      'Gli attrezzi si fanno nelle botteghe: avvicinati e tocca il pulsante giallo. ' +
+      'Le strutture si costruiscono nei cantieri: passaci sopra con i materiali.'));
+    const where = r => r.out.struct ? 'Cantiere vicino al magazzino' : STRUCTS[r.station].name;
     const known = RECIPES.filter(r => g.learned.has(r.id));
     const unknown = RECIPES.filter(r => !g.learned.has(r.id));
-    if (!known.length) this.body.appendChild(this.h('p', 'muted', 'Non conosci ancora ricette. Raccogli risorse per imparare.'));
-    const sorted = known.map(r => ({ r, st: g.craftStatus(r) }))
-      .sort((a, b) => (b.st.ok - a.st.ok) || (a.st.already - b.st.already));
-    for (const { r, st } of sorted) {
-      const card = this.h('div', 'recipe' + (st.already ? ' locked' : ''));
-      const top = this.h('div', 'recipe-top');
-      const left = this.h('div');
-      left.appendChild(this.h('div', 'recipe-name', r.name + (r.out.qty > 1 ? ` ×${r.out.qty}` : '')));
-      if (r.desc) left.appendChild(this.h('div', 'recipe-desc', r.desc));
-      top.appendChild(left);
-      const btn = this.h('button', 'btn', st.already ? 'Fatto' : 'Crea');
-      btn.disabled = !st.ok;
-      btn.addEventListener('click', () => { g.craft(r); this.refresh(); });
-      top.appendChild(btn);
-      card.appendChild(top);
-      const cost = this.h('div', 'cost');
-      for (const [item, q] of Object.entries(r.cost)) {
-        const have = g.count(item);
-        cost.appendChild(this.h('span', have >= q ? 'have' : 'miss', `${ITEMS[item].name} ${have}/${q}`));
-      }
-      card.appendChild(cost);
-      if (r.near) {
-        const req = this.h('div', 'req');
-        req.appendChild(this.h('span', st.needNear ? 'miss' : '', `Vicino a: ${STRUCTS[r.near].name}`));
-        card.appendChild(req);
-      }
+    for (const r of known) {
+      let done = false;
+      if (r.out.tool) done = g.tools[r.out.tool] >= r.out.tier;
+      if (r.out.upgrade) done = g.upgrades.has(r.out.upgrade);
+      if (r.out.struct) done = g.has(r.out.struct);
+      const card = this.h('div', 'recipe' + (done ? ' locked' : ''));
+      card.appendChild(this.h('div', 'recipe-name', r.name + (done ? ' (fatto)' : '')));
+      if (r.desc) card.appendChild(this.h('div', 'recipe-desc', r.desc));
+      card.appendChild(this.costRow(r));
+      card.appendChild(this.h('div', 'req', `Dove: ${where(r)}`));
       this.body.appendChild(card);
     }
     if (unknown.length) {
@@ -203,6 +233,39 @@ class UI {
         card.appendChild(this.h('div', 'recipe-desc', r.learnText));
         this.body.appendChild(card);
       }
+    }
+  }
+
+  // Bottega: ricette che si creano qui. Materiali dal magazzino e poi dalla pila.
+  renderStation() {
+    const g = this.game, st = this.station;
+    this.title.textContent = STRUCTS[st].name;
+    this.body.appendChild(this.h('p', 'muted', STRUCTS[st].desc + ' I materiali si prendono dal magazzino e dalla pila.'));
+    const here = RECIPES.filter(r => r.station === st);
+    const known = here.filter(r => g.learned.has(r.id));
+    if (!known.length) this.body.appendChild(this.h('p', 'muted', 'Non sai ancora fare niente qui.'));
+    for (const r of known) {
+      const status = g.craftStatus(r);
+      const card = this.h('div', 'recipe' + (status.already ? ' locked' : ''));
+      const top = this.h('div', 'recipe-top');
+      const left = this.h('div');
+      left.appendChild(this.h('div', 'recipe-name', r.name + (r.out.qty > 1 ? ` ×${r.out.qty}` : '')));
+      if (r.desc) left.appendChild(this.h('div', 'recipe-desc', r.desc));
+      top.appendChild(left);
+      const btn = this.h('button', 'btn', status.already ? 'Fatto' : 'Crea');
+      btn.disabled = !status.ok;
+      btn.addEventListener('click', () => { g.craft(r); this.refresh(); });
+      top.appendChild(btn);
+      card.appendChild(top);
+      card.appendChild(this.costRow(r));
+      this.body.appendChild(card);
+    }
+    const unknown = here.filter(r => !g.learned.has(r.id));
+    for (const r of unknown) {
+      const card = this.h('div', 'recipe locked');
+      card.appendChild(this.h('div', 'recipe-name', '???'));
+      card.appendChild(this.h('div', 'recipe-desc', r.learnText));
+      this.body.appendChild(card);
     }
   }
 
@@ -225,6 +288,7 @@ class UI {
       const L = pr.L;
       if (k === 'esplora') eff = `Velocità +${3 * (L - 1)}%`;
       else if (k === 'artigiano') eff = `Risparmio materiali ${Math.round(Math.min(30, 3 * (L - 1)))}%`;
+      else if (k === 'forza') eff = `Pila +${STACK_PER_LEVEL * (L - 1)} pezzi`;
       else eff = `Velocità +${8 * (L - 1)}% · Resa extra ${Math.round(Math.min(60, 4 * (L - 1)))}%`;
       const xpTxt = L >= SKILL_MAX ? 'Massimo' : `${Math.floor(pr.cur)}/${pr.need} XP`;
       card.appendChild(this.h('div', 'skill-desc', `${s.desc} ${eff}. ${xpTxt}`));
@@ -238,8 +302,10 @@ class UI {
     const g = this.game;
     this.title.textContent = 'Menu';
     this.body.appendChild(this.h('p', 'muted',
-      'Appoggia il dito ovunque: compare un joystick, spostalo per camminare. Vicino a una risorsa raccogli da solo. ' +
-      'Più fai una cosa, più migliori. Le ricette si imparano con la pratica.'));
+      'Appoggia il dito ovunque: compare un joystick, spostalo per camminare. ' +
+      'Vicino a una risorsa raccogli da solo e i pezzi si impilano sulla schiena. ' +
+      'Passa sul magazzino per scaricarli, sui cantieri per costruire. ' +
+      'Nelle botteghe crei gli attrezzi.'));
     this.body.appendChild(this.h('p', 'muted', `Isola n. ${g.world.seed}. Il gioco si salva da solo.`));
     const btn = this.h('button', 'btn danger wide', this.resetArmed ? 'Tocca ancora per confermare' : 'Nuova isola (cancella i progressi)');
     btn.addEventListener('click', () => {

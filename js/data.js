@@ -3,17 +3,25 @@
 
 const TILE = 32;
 
+// L'ordine qui è anche l'ordine delle colonne della pila sulla schiena.
 const ITEMS = {
   ramo:     { name: 'Ramo' },
   sasso:    { name: 'Sasso' },
   fibra:    { name: 'Fibra' },
-  corda:    { name: 'Corda' },
   legno:    { name: 'Legno' },
   pietra:   { name: 'Pietra' },
   carbone:  { name: 'Carbone' },
   ferro:    { name: 'Ferro grezzo' },
-  lingotto: { name: 'Lingotto' },
   oro:      { name: 'Oro' },
+  corda:    { name: 'Corda' },
+  manico:   { name: 'Manico' },
+  lingotto: { name: 'Lingotto' },
+};
+
+const ITEM_COLORS = {
+  ramo: '#7a5230', sasso: '#9b978d', fibra: '#5c9e3f', corda: '#c9a86a', legno: '#a07548',
+  pietra: '#7d7a72', carbone: '#2a2a2a', ferro: '#c26b3a', lingotto: '#b8bcc4', oro: '#f2c230',
+  manico: '#d4a86e',
 };
 
 const TOOL_NAMES = {
@@ -51,7 +59,8 @@ const SKILLS = {
   raccolta:  { name: 'Raccoglitore', desc: 'Rami, sassi, erba: più veloce e più resa.' },
   taglio:    { name: 'Taglialegna',  desc: 'Alberi: più veloce e più resa.' },
   miniera:   { name: 'Minatore',     desc: 'Rocce e vene: più veloce e più resa.' },
-  artigiano: { name: 'Artigiano',    desc: 'Crafting: risparmi materiali, impari ricette.' },
+  forza:     { name: 'Forza',        desc: 'Portare e scaricare pezzi: la pila contiene di più.' },
+  artigiano: { name: 'Artigiano',    desc: 'Botteghe e cantieri: risparmi materiali, impari ricette.' },
   esplora:   { name: 'Esploratore',  desc: 'Camminare: ti muovi più veloce.' },
 };
 const SKILL_MAX = 20;
@@ -59,59 +68,97 @@ const SKILL_MAX = 20;
 // XP necessari per passare dal livello L al livello L+1.
 function xpForLevel(L) { return Math.round(10 * Math.pow(L, 1.6)); }
 
-const STRUCTS = {
-  falo:    { name: 'Falò', radius: 12, desc: 'Permette di fare carbone di legna.' },
-  banco:   { name: 'Banco da lavoro', radius: 14, desc: 'Serve per attrezzi avanzati e costruzioni.' },
-  fornace: { name: 'Fornace', radius: 14, desc: 'Fonde il ferro in lingotti.' },
-  rifugio: { name: 'Rifugio', radius: 22, desc: '+10% esperienza in tutte le abilità.', xpBonus: 0.10 },
-  totem:   { name: "Totem d'oro", radius: 10, desc: '+25% esperienza in tutte le abilità.', xpBonus: 0.25 },
+// Capienza della pila: base + Forza + contenitori.
+const STACK_BASE = 6;
+const STACK_PER_LEVEL = 2;
+const UPGRADES = {
+  gerla: { name: 'Gerla', bonus: 4 },
+  cesta: { name: 'Cesta grande', bonus: 6 },
 };
 
-const NEAR_DIST = 3.5 * TILE;
+// Strutture. pad: zona a terra calpestabile (niente collisione).
+// station: bottega che si usa con il pulsante quando sei vicino.
+const STRUCTS = {
+  magazzino:   { name: 'Magazzino', pad: true, desc: 'Passaci sopra per scaricare la pila.' },
+  ceppo:       { name: 'Ceppo da lavoro', radius: 12, station: true, desc: 'Corda e attrezzi rudimentali.' },
+  falo:        { name: 'Falò', radius: 12, station: true, desc: 'Trasforma il legno in carbone.' },
+  falegnameria:{ name: 'Falegnameria', radius: 16, station: true, desc: 'Manici, attrezzi di pietra, contenitori.' },
+  fornace:     { name: 'Fornace', radius: 14, station: true, desc: 'Fonde il ferro in lingotti.' },
+  forgia:      { name: 'Forgia', radius: 15, station: true, desc: 'Il fabbro: attrezzi di ferro.' },
+  rifugio:     { name: 'Rifugio', radius: 22, desc: '+10% esperienza in tutte le abilità.', xpBonus: 0.10 },
+  totem:       { name: "Totem d'oro", radius: 10, desc: '+25% esperienza in tutte le abilità.', xpBonus: 0.25 },
+};
 
-// Ricette. learn: condizione per impararla. learnText: cosa fare per impararla.
-// out: { item, qty } | { tool, tier } | { struct }.
+const STATION_REACH = 46;
+
+// Ricette.
+// out: { item, qty } | { tool, tier } | { upgrade } | { struct }.
+// station: bottega dove si crea. Le strutture ({ struct }) diventano cantieri sulla mappa.
+// learn: condizione per impararla. learnText: cosa fare per impararla.
 const RECIPES = [
-  { id: 'corda', name: 'Corda', out: { item: 'corda', qty: 1 },
+  // Ceppo da lavoro
+  { id: 'corda', name: 'Corda', station: 'ceppo', out: { item: 'corda', qty: 1 },
     cost: { fibra: 3 }, xp: 2,
     learn: s => s.got.fibra >= 4, learnText: 'Raccogli 4 fibre' },
-  { id: 'ascia1', name: TOOL_NAMES.ascia[1], out: { tool: 'ascia', tier: 1 },
+  { id: 'ascia1', name: TOOL_NAMES.ascia[1], station: 'ceppo', out: { tool: 'ascia', tier: 1 },
     cost: { ramo: 3, sasso: 2, fibra: 2 }, xp: 6, desc: 'Abbatte alberi e palme.',
     learn: s => s.got.ramo >= 4, learnText: 'Raccogli 4 rami' },
-  { id: 'piccone1', name: TOOL_NAMES.piccone[1], out: { tool: 'piccone', tier: 1 },
+  { id: 'piccone1', name: TOOL_NAMES.piccone[1], station: 'ceppo', out: { tool: 'piccone', tier: 1 },
     cost: { ramo: 3, sasso: 3, fibra: 2 }, xp: 6, desc: 'Spacca le rocce.',
     learn: s => s.got.sasso >= 4, learnText: 'Raccogli 4 sassi' },
+  { id: 'gerla', name: UPGRADES.gerla.name, station: 'ceppo', out: { upgrade: 'gerla' },
+    cost: { fibra: 10, ramo: 6 }, xp: 8, desc: `Pila +${UPGRADES.gerla.bonus} pezzi.`,
+    learn: s => s.level('forza') >= 2, learnText: 'Forza livello 2' },
+
+  // Cantieri
   { id: 'falo', name: STRUCTS.falo.name, out: { struct: 'falo' },
     cost: { ramo: 6, sasso: 4 }, xp: 6, desc: STRUCTS.falo.desc,
     learn: s => s.got.ramo >= 10, learnText: 'Raccogli 10 rami' },
-  { id: 'banco', name: STRUCTS.banco.name, out: { struct: 'banco' },
-    cost: { legno: 8, sasso: 4, corda: 2 }, xp: 10, desc: STRUCTS.banco.desc,
+  { id: 'falegnameria', name: STRUCTS.falegnameria.name, out: { struct: 'falegnameria' },
+    cost: { legno: 8, sasso: 4, corda: 2 }, xp: 10, desc: STRUCTS.falegnameria.desc,
     learn: s => s.level('taglio') >= 2, learnText: 'Taglialegna livello 2' },
-  { id: 'carbonella', name: 'Carbone di legna', out: { item: 'carbone', qty: 1 },
-    cost: { legno: 3 }, xp: 3, near: 'falo',
-    learn: s => s.level('artigiano') >= 2 && s.has('falo'), learnText: 'Artigiano liv. 2 e un falò' },
-  { id: 'ascia2', name: TOOL_NAMES.ascia[2], out: { tool: 'ascia', tier: 2 },
-    cost: { legno: 3, pietra: 3, corda: 2 }, xp: 12, near: 'banco', desc: 'Abbatte le querce secolari.',
-    learn: s => s.level('taglio') >= 3, learnText: 'Taglialegna livello 3' },
-  { id: 'piccone2', name: TOOL_NAMES.piccone[2], out: { tool: 'piccone', tier: 2 },
-    cost: { legno: 3, pietra: 4, corda: 2 }, xp: 12, near: 'banco', desc: 'Estrae carbone e ferro.',
-    learn: s => s.level('miniera') >= 3, learnText: 'Minatore livello 3' },
   { id: 'fornace', name: STRUCTS.fornace.name, out: { struct: 'fornace' },
-    cost: { pietra: 12, sasso: 6, legno: 4 }, xp: 15, near: 'banco', desc: STRUCTS.fornace.desc,
+    cost: { pietra: 12, sasso: 6, legno: 4 }, xp: 15, desc: STRUCTS.fornace.desc,
     learn: s => s.level('miniera') >= 4, learnText: 'Minatore livello 4' },
-  { id: 'lingotto', name: 'Lingotto di ferro', out: { item: 'lingotto', qty: 1 },
-    cost: { ferro: 2, carbone: 1 }, xp: 4, near: 'fornace',
+  { id: 'forgia', name: STRUCTS.forgia.name, out: { struct: 'forgia' },
+    cost: { pietra: 10, legno: 6, lingotto: 2 }, xp: 20, desc: STRUCTS.forgia.desc,
     learn: s => s.has('fornace'), learnText: 'Costruisci una fornace' },
   { id: 'rifugio', name: STRUCTS.rifugio.name, out: { struct: 'rifugio' },
-    cost: { legno: 25, pietra: 10, corda: 6 }, xp: 25, near: 'banco', desc: STRUCTS.rifugio.desc,
+    cost: { legno: 25, pietra: 10, corda: 6 }, xp: 25, desc: STRUCTS.rifugio.desc,
     learn: s => s.level('artigiano') >= 4, learnText: 'Artigiano livello 4' },
-  { id: 'ascia3', name: TOOL_NAMES.ascia[3], out: { tool: 'ascia', tier: 3 },
-    cost: { legno: 4, lingotto: 3, corda: 2 }, xp: 20, near: 'banco', desc: 'Taglia molto più veloce.',
-    learn: s => s.level('artigiano') >= 5, learnText: 'Artigiano livello 5' },
-  { id: 'piccone3', name: TOOL_NAMES.piccone[3], out: { tool: 'piccone', tier: 3 },
-    cost: { legno: 4, lingotto: 4, corda: 2 }, xp: 20, near: 'banco', desc: "Estrae l'oro.",
-    learn: s => s.level('artigiano') >= 5, learnText: 'Artigiano livello 5' },
   { id: 'totem', name: STRUCTS.totem.name, out: { struct: 'totem' },
     cost: { oro: 4, pietra: 10, lingotto: 2 }, xp: 40, desc: STRUCTS.totem.desc,
     learn: s => s.got.oro >= 1, learnText: "Trova dell'oro" },
+
+  // Falò
+  { id: 'carbonella', name: 'Carbone di legna', station: 'falo', out: { item: 'carbone', qty: 1 },
+    cost: { legno: 3 }, xp: 3,
+    learn: s => s.has('falo'), learnText: 'Costruisci un falò' },
+
+  // Falegnameria
+  { id: 'manico', name: 'Manico', station: 'falegnameria', out: { item: 'manico', qty: 1 },
+    cost: { legno: 2 }, xp: 3,
+    learn: s => s.has('falegnameria'), learnText: 'Costruisci la falegnameria' },
+  { id: 'ascia2', name: TOOL_NAMES.ascia[2], station: 'falegnameria', out: { tool: 'ascia', tier: 2 },
+    cost: { manico: 1, pietra: 3, corda: 2 }, xp: 12, desc: 'Abbatte le querce secolari.',
+    learn: s => s.level('taglio') >= 3, learnText: 'Taglialegna livello 3' },
+  { id: 'piccone2', name: TOOL_NAMES.piccone[2], station: 'falegnameria', out: { tool: 'piccone', tier: 2 },
+    cost: { manico: 1, pietra: 4, corda: 2 }, xp: 12, desc: 'Estrae carbone e ferro.',
+    learn: s => s.level('miniera') >= 3, learnText: 'Minatore livello 3' },
+  { id: 'cesta', name: UPGRADES.cesta.name, station: 'falegnameria', out: { upgrade: 'cesta' },
+    cost: { legno: 8, corda: 4 }, xp: 12, desc: `Pila +${UPGRADES.cesta.bonus} pezzi.`,
+    learn: s => s.level('forza') >= 4, learnText: 'Forza livello 4' },
+
+  // Fornace
+  { id: 'lingotto', name: 'Lingotto di ferro', station: 'fornace', out: { item: 'lingotto', qty: 1 },
+    cost: { ferro: 2, carbone: 1 }, xp: 4,
+    learn: s => s.has('fornace'), learnText: 'Costruisci una fornace' },
+
+  // Forgia
+  { id: 'ascia3', name: TOOL_NAMES.ascia[3], station: 'forgia', out: { tool: 'ascia', tier: 3 },
+    cost: { manico: 1, lingotto: 3 }, xp: 20, desc: 'Taglia molto più veloce.',
+    learn: s => s.has('forgia'), learnText: 'Costruisci la forgia' },
+  { id: 'piccone3', name: TOOL_NAMES.piccone[3], station: 'forgia', out: { tool: 'piccone', tier: 3 },
+    cost: { manico: 1, lingotto: 4 }, xp: 20, desc: "Estrae l'oro.",
+    learn: s => s.has('forgia'), learnText: 'Costruisci la forgia' },
 ];

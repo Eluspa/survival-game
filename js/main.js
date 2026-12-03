@@ -22,6 +22,7 @@
   game.checkLearn();
   if (!Object.values(game.got).some(v => v > 0)) {
     ui.toast('Sei naufragato su un\'isola. Appoggia il dito e muovi il joystick.');
+    ui.toast('Raccogli, poi scarica la pila sul magazzino.');
   }
 
   window.addEventListener('newgame', () => {
@@ -88,7 +89,7 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     game.render(ctx, vw, vh);
     drawJoystick();
-    ui.updateHint(game.hint);
+    ui.tick();
     saveTimer += dt;
     if (saveTimer > 5) { saveTimer = 0; game.save(); }
     requestAnimationFrame(frame);

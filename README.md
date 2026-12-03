@@ -5,11 +5,19 @@ Survival 2D vista dall'alto, pensato per iPhone (12 mini) come web app. Niente p
 ## Come si gioca
 
 - **Muoverti**: appoggia il dito ovunque sullo schermo. Compare un joystick: spostalo per camminare. Più lo sposti, più vai veloce.
-- **Raccogliere**: avvicinati a una risorsa e la raccogli da solo.
+- **Raccogliere**: avvicinati a una risorsa e la raccogli da solo. I pezzi si impilano sulla schiena, una colonna per tipo.
+- **Pila**: ha un limite (in alto a destra, "Pila 4/6"). Quando è piena torna al **magazzino**: passaci sopra e i pezzi volano dentro uno alla volta. Il limite cresce con l'abilità **Forza** e con gerla e cesta.
+- **Cantieri**: quando impari una struttura compare un cantiere vicino al magazzino. Passaci sopra: prende i pezzi dalla pila, poi dal magazzino, finché non è finita.
+- **Botteghe**: gli attrezzi si fanno in posti specifici. Avvicinati e tocca il pulsante giallo.
+  - Ceppo da lavoro: corda, attrezzi rudimentali, gerla.
+  - Falò: carbone di legna.
+  - Falegnameria: manici, attrezzi di pietra, cesta.
+  - Fornace: lingotti di ferro.
+  - Forgia: attrezzi di ferro.
 - **Attrezzi**: a mani nude raccogli rami, sassi ed erba. L'ascia apre gli alberi, il piccone le rocce. Gli attrezzi migliori (pietra, ferro) aprono le risorse rare.
-- **Abilità**: Raccoglitore, Taglialegna, Minatore, Artigiano, Esploratore. Più le usi, più crescono: vai più veloce, raccogli di più, risparmi materiali.
-- **Ricette**: si imparano con la pratica. Nel menu *Crea* la sezione *Da scoprire* dice come sbloccarle.
-- **Base**: falò, banco da lavoro, fornace, rifugio, totem. Alcune ricette funzionano solo vicino alla struttura giusta. Rifugio e totem danno più esperienza.
+- **Abilità**: Raccoglitore, Taglialegna, Minatore, Forza, Artigiano, Esploratore. Più le usi, più crescono.
+- **Ricette**: si imparano con la pratica. Il menu *Ricette* dice dove si fanno e, in *Da scoprire*, come sbloccarle.
+- **Base**: rifugio e totem danno più esperienza.
 - Il gioco si salva da solo nel browser.
 
 ## Installare sull'iPhone
@@ -34,7 +42,8 @@ Poi apri `http://localhost:8000`.
 |---|---|
 | `js/data.js` | Oggetti, risorse, abilità, strutture, ricette |
 | `js/world.js` | Generazione dell'isola |
-| `js/game.js` | Logica, disegno, salvataggio |
+| `js/game.js` | Logica, scena, salvataggio |
+| `js/draw.js` | Disegno di risorse, strutture, personaggio, pila |
 | `js/ui.js` | Pannelli e notifiche |
 | `js/main.js` | Input touch, ciclo di gioco |
 | `sw.js` | Cache offline: cambia `VERSION` a ogni rilascio |
